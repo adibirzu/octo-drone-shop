@@ -34,3 +34,11 @@ Open at verification time. The list shows recent dependency updates.
 
 - Verify the ready and live endpoints and run a synthetic checkout after installation.
 - Review dependency updates against the Python and frontend test suites.
+
+## 2026-12-10 status snapshot
+
+- The Kubernetes security-context branch was rebased onto main at `a6a44a9` (#45), following #40. Its manifest checks are local evidence only; a deployed workload and writable runtime paths still require verification in an authorized environment.
+- The 2026-11-23 S1 validation report recorded 257 root tests and 68 focused SSO/PostgreSQL tests passing at its then-current base. Database checks used synthetic sessions or SQLite; they did not verify a live PostgreSQL or Oracle connection. Those counts are historical, not current acceptance.
+- S1 identified selective legacy follow-ups, including walletless connection options, generic configuration aliases and a dynamic backend label. Compare them with current main before implementing; do not replay the legacy branch wholesale or replace existing secret precedence and portable SQL behavior. The readiness 503 and metadata probe findings have since been addressed on main.
+- The S1 dependency audit, documentation build and offline gateway verification failed or were unavailable at that time. Re-run the current local gate for present results; a source inventory or local health smoke does not establish provider verification or release acceptance.
+- Legacy dirty workspace changes and identifier-bearing history remain outside this branch's scope. Preserve them and perform a separate privacy review before sharing any historical content.

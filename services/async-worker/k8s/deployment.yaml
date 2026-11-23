@@ -28,10 +28,26 @@ spec:
       labels:
         app: async-worker
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: worker
           image: ${OCIR_REGION}.ocir.io/${OCIR_TENANCY}/octo-async-worker:${IMAGE_TAG:-latest}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: TMPDIR
+              value: "/tmp"
             - name: OCTO_WORKER_REDIS_URL
               value: "${OCTO_WORKER_REDIS_URL}"
             - name: OCTO_WORKER_STREAMS
@@ -55,9 +71,15 @@ spec:
               value: "octo-async-worker"
             - name: OCTO_WORKER_OTEL_RESOURCE_ATTRIBUTES
               value: "service.namespace=octo,deployment.environment=production,cloud.provider=oci,oci.demo.stack=octo-apm-demo,k8s.namespace.name=octo-async,k8s.deployment.name=async-worker"
+          volumeMounts:
+            - name: runtime-tmp
+              mountPath: /tmp
           resources:
             requests: { cpu: 100m, memory: 128Mi }
             limits: { cpu: 500m, memory: 256Mi }
+      volumes:
+        - name: runtime-tmp
+          emptyDir: {}
 
 ---
 apiVersion: autoscaling/v2

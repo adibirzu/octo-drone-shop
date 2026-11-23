@@ -15,12 +15,28 @@ spec:
       labels:
         app: octo-drone-shop
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: app
           image: ${OCIR_REPO}/octo-drone-shop:latest
           ports:
             - containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+            - name: TMPDIR
+              value: "/tmp"
             - name: DNS_DOMAIN
               value: "${DNS_DOMAIN}"
             - name: APP_NAME
@@ -255,6 +271,8 @@ spec:
                   key: log-analytics-console-url
                   optional: true
           volumeMounts:
+            - name: runtime-tmp
+              mountPath: /tmp
             - name: atp-wallet
               mountPath: /opt/oracle/wallet
               readOnly: true
@@ -280,6 +298,8 @@ spec:
       imagePullSecrets:
         - name: ocir-pull-secret
       volumes:
+        - name: runtime-tmp
+          emptyDir: {}
         - name: atp-wallet
           secret:
             secretName: octo-atp-wallet
