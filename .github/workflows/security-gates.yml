@@ -2,12 +2,6 @@ name: security-gates
 
 on:
   pull_request:
-    paths:
-      - 'server/**'
-      - 'deploy/**'
-      - 'requirements*.txt'
-      - 'package*.json'
-      - '.github/workflows/security-gates.yml'
   push:
     branches: [main]
 
@@ -30,7 +24,7 @@ jobs:
       - name: Bandit (Python SAST)
         run: bandit -q -r server -x server/__pycache__ -ll -iii
       - name: pip-audit (deps)
-        run: pip-audit -r requirements.txt --strict || true
+        run: pip-audit -r requirements.txt --strict
       - name: Ruff security rules
         run: ruff check --select S server
       - name: Semgrep OWASP
@@ -43,7 +37,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm ci || npm install
+      - run: npm ci
       - run: npm audit --omit=dev --audit-level=high
 
   secret-scan:

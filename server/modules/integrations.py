@@ -40,7 +40,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/integrations", tags=["integrations"])
 
 CRM_BASE_URL = os.getenv("ENTERPRISE_CRM_URL", "")
-_PRIVATE_CLUSTER_HOST_RE = re.compile(r"\b[a-z0-9.-]+\.(?:svc\.)?cluster\.local\b", re.IGNORECASE)
 CRM_SYNC_STATE = {
     "last_sync_ts": 0.0,
     "last_count": 0,
@@ -55,10 +54,6 @@ def _crm_url() -> str:
         or os.getenv("SERVICE_CRM_URL", "")
         or os.getenv("CRM_SERVICE_URL", "")
     ).rstrip("/")
-
-
-def _sanitize_public_text(value: object) -> str:
-    return _PRIVATE_CLUSTER_HOST_RE.sub("[internal-service]", str(value or ""))
 
 
 def _public_crm_metadata() -> dict:
@@ -319,8 +314,9 @@ async def sync_customers_from_crm(*, force: bool = False, limit: int = 200, sour
                 **_sync_state_payload(),
             }
         except Exception as exc:
+            logger.warning("CRM sync failed", extra={"error_type": type(exc).__name__})
             crm_breaker.record_failure()
-            safe_error = _sanitize_public_text(exc)
+            safe_error = "CRM request failed"
             CRM_SYNC_STATE["last_error"] = safe_error
             span.set_attribute("integration.error", safe_error)
             span.set_attribute("integration.circuit_breaker.state", crm_breaker.state.value)
@@ -455,8 +451,9 @@ async def sync_order_to_crm(
                 "crm_response": resp.json() if resp.status_code in (200, 201) else None,
             }
         except Exception as exc:
+            logger.warning("CRM sync failed", extra={"error_type": type(exc).__name__})
             crm_breaker.record_failure()
-            safe_error = _sanitize_public_text(exc)
+            safe_error = "CRM request failed"
             span.set_attribute("integration.error", safe_error)
             span.set_attribute("integration.circuit_breaker.state", crm_breaker.state.value)
             business_metrics.record_crm_sync(result="failure")
@@ -480,7 +477,7 @@ async def crm_customer_enrichment(customer_id: int, request: Request):
     tracer = get_tracer()
     crm = _crm_url()
     if not crm:
-        return {"error": "CRM not configured", "customer_id": customer_id}
+        raise HTTPException(status_code=503, detail="CRM not configured")
 
     with tracer.start_as_current_span("integration.crm.customer_enrichment") as span:
         span.set_attribute("integration.target_service", "enterprise-crm-portal")
@@ -510,18 +507,20 @@ async def crm_customer_enrichment(customer_id: int, request: Request):
                     "enriched": True,
                 }
 
-            return {"customer_id": customer_id, "enriched": False,
-                    "reason": f"CRM returned {resp.status_code}"}
+            raise HTTPException(status_code=502, detail="CRM request failed")
 
-        except httpx.ConnectError:
+        except HTTPException:
+            raise
+        except httpx.ConnectError as exc:
             span.set_attribute("integration.error", "connection_refused")
-            return {"customer_id": customer_id, "enriched": False,
-                    "reason": "CRM unreachable"}
+            raise HTTPException(status_code=502, detail="CRM request failed") from exc
+        except HTTPException:
+            raise
         except Exception as e:
-            safe_error = _sanitize_public_text(e)
+            logger.warning("CRM request failed", extra={"error_type": type(e).__name__})
+            safe_error = "CRM request failed"
             span.set_attribute("integration.error", safe_error)
-            return {"customer_id": customer_id, "enriched": False,
-                    "reason": safe_error}
+            raise HTTPException(status_code=502, detail=safe_error) from e
 
 
 INTEGRATION_SCHEMA: dict = {
@@ -637,12 +636,20 @@ async def crm_sync_order(payload: dict, request: Request):
     Creates a distributed trace spanning both services.
     """
     require_admin_or_internal_service(request)
-    return await sync_order_to_crm(
-        order_id=int(payload.get("order_id", 0) or 0),
+    try:
+        order_id = int(payload.get("order_id", 0) or 0)
+        total = float(payload.get("total", 0) or 0)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid order payload") from exc
+    result = await sync_order_to_crm(
+        order_id=order_id,
         customer_email=payload.get("customer_email", ""),
-        total=float(payload.get("total", 0) or 0),
+        total=total,
         source=payload.get("source", "api"),
     )
+    if not result.get("synced"):
+        raise HTTPException(status_code=502, detail="CRM request failed")
+    return result
 
 
 @router.post("/crm/sync-customers")
@@ -650,11 +657,18 @@ async def crm_sync_customers(request: Request, payload: dict | None = None):
     """Force a customer sync from enterprise-crm-portal into the local customer table."""
     require_admin_or_internal_service(request)
     payload = payload or {}
-    return await sync_customers_from_crm(
+    try:
+        limit = int(payload.get("limit", 200) or 200)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid customer sync payload") from exc
+    result = await sync_customers_from_crm(
         force=bool(payload.get("force", True)),
-        limit=int(payload.get("limit", 200) or 200),
+        limit=limit,
         source="manual_endpoint",
     )
+    if not result.get("synced"):
+        raise HTTPException(status_code=502, detail="CRM request failed")
+    return result
 
 
 @router.get("/crm/customers")
@@ -683,7 +697,7 @@ async def crm_ticket_products(ticket_id: int, request: Request):
     tracer = get_tracer()
     crm = _crm_url()
     if not crm:
-        return {"error": "CRM not configured", "ticket_id": ticket_id}
+        raise HTTPException(status_code=503, detail="CRM not configured")
 
     with tracer.start_as_current_span("integration.crm.ticket_products") as span:
         span.set_attribute("integration.target_service", "enterprise-crm-portal")
@@ -697,8 +711,7 @@ async def crm_ticket_products(ticket_id: int, request: Request):
                 span.set_attribute("integration.crm.status_code", resp.status_code)
 
             if resp.status_code != 200:
-                return {"ticket_id": ticket_id, "products": [],
-                        "reason": f"CRM returned {resp.status_code}"}
+                raise HTTPException(status_code=502, detail="CRM request failed")
 
             ticket = resp.json()
 
@@ -719,10 +732,13 @@ async def crm_ticket_products(ticket_id: int, request: Request):
                 "source": cfg.otel_service_name,
             }
 
+        except HTTPException:
+            raise
         except Exception as e:
-            safe_error = _sanitize_public_text(e)
+            logger.warning("CRM request failed", extra={"error_type": type(e).__name__})
+            safe_error = "CRM request failed"
             span.set_attribute("integration.error", safe_error)
-            return {"ticket_id": ticket_id, "products": [], "reason": safe_error}
+            raise HTTPException(status_code=502, detail=safe_error) from e
 
 
 @router.post("/crm/catalog-sync")
@@ -754,7 +770,7 @@ async def crm_catalog_sync(payload: dict, request: Request):
                     source=source,
                 )
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+            raise HTTPException(status_code=400, detail="Invalid catalog payload") from exc
 
         push_log(
             "INFO",
@@ -797,7 +813,8 @@ async def crm_health():
                 **_public_crm_metadata(),
             }
         except Exception as e:
-            safe_error = _sanitize_public_text(e)
+            logger.warning("CRM request failed", extra={"error_type": type(e).__name__})
+            safe_error = "CRM request failed"
             span.set_attribute("integration.error", safe_error)
             return {
                 "crm_configured": True,
