@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from opentelemetry import trace
 from sqlalchemy import text
 
@@ -94,7 +94,7 @@ async def add_to_cart(payload: dict, request: Request):
                 endpoint="/api/cart/add",
                 session_id=sid,
             )
-            return {"error": "Invalid product id", "session_id": sid}
+            raise HTTPException(status_code=400, detail="Invalid product id")
         try:
             quantity = max(int(payload.get("quantity", 1) or 1), 1)
         except (TypeError, ValueError):
@@ -107,7 +107,7 @@ async def add_to_cart(payload: dict, request: Request):
                 product_id=product_id,
                 session_id=sid,
             )
-            return {"error": "Invalid quantity", "session_id": sid}
+            raise HTTPException(status_code=400, detail="Invalid quantity")
 
         apply_span_attributes(
             span,
@@ -128,7 +128,7 @@ async def add_to_cart(payload: dict, request: Request):
                 product_id=product_id,
                 session_id=sid,
             )
-            return {"error": "Quantity exceeds allowed threshold", "session_id": sid}
+            raise HTTPException(status_code=400, detail="Quantity exceeds allowed threshold")
 
         async with get_db() as db:
             product_lookup = await db.execute(
@@ -149,10 +149,10 @@ async def add_to_cart(payload: dict, request: Request):
                     product_id=product_id,
                     session_id=sid,
                 )
-                return {"error": "Product not found", "session_id": sid}
+                raise HTTPException(status_code=404, detail="Product not found")
 
             if int(product.get("stock") or 0) <= 0:
-                return {"error": "Product is out of stock", "session_id": sid}
+                raise HTTPException(status_code=409, detail="Product is out of stock")
 
             existing = await db.execute(
                 text(
@@ -290,9 +290,9 @@ async def get_order(order_id: int, request: Request):
             )
             order = result.mappings().first()
             if not order:
-                return {"error": "Order not found", "order_id": order_id}
+                raise HTTPException(status_code=404, detail="Order not found")
             if user.get("role") not in {"admin", "manager", "service"} and int(order.get("user_id") or 0) not in {0, int(user["sub"])}:
-                return {"error": "Order not found", "order_id": order_id}
+                raise HTTPException(status_code=404, detail="Order not found")
 
             items = await db.execute(
                 text(
@@ -338,7 +338,7 @@ async def create_order(payload: dict, request: Request):
 
             if not items:
                 business_metrics.record_checkout(success=False)
-                return {"error": "Cart is empty", "session_id": session_id}
+                raise HTTPException(status_code=400, detail="Cart is empty")
 
             customer = await ensure_customer(
                 db,

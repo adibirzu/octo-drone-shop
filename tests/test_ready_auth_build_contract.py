@@ -51,7 +51,7 @@ ROUTES = [
 async def test_privileged_routes(method, path, role, expected, monkeypatch):
     monkeypatch.setattr(auth_security.cfg, "internal_service_key", "synthetic-key")
     monkeypatch.setattr(auth_security.cfg, "auth_token_secret", "synthetic-signing-key")
-    sync = AsyncMock(return_value={"status": "ok"})
+    sync = AsyncMock(return_value={"status": "ok", "synced": True})
     listing = AsyncMock(return_value=[])
     for module in (integrations, dashboard):
         monkeypatch.setattr(module, "sync_customers_from_crm", sync)
