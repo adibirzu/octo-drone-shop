@@ -18,7 +18,7 @@ opentelemetry-instrumentation-sqlalchemy==0.66b2
 opentelemetry-instrumentation-httpx==0.66b2
 opentelemetry-instrumentation-logging==0.66b2
 opentelemetry-exporter-prometheus==0.66b2
-prometheus-client==0.25.0
+prometheus-client==0.26.0
 
 # OCI SDK (for logging)
 oci==2.184.1
