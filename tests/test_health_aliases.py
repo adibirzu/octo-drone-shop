@@ -59,10 +59,10 @@ async def test_readiness_still_checks_database(monkeypatch):
     monkeypatch.setattr(main, "get_db", unavailable_database)
     async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as client:
         response = await client.get("/ready")
-    assert response.status_code == 200
+    assert response.status_code == 503
     assert response.json()["ready"] is False
     assert response.json()["database"] == "disconnected"
-    assert "build" not in response.json()
+    assert "build" in response.json()
     db.assert_called_once_with()
     assert infer_page_identity("/ready") == ("readiness", "health")
 

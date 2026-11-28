@@ -86,7 +86,7 @@ if $BUILD; then
     # ── 2. Build on VM (native x86_64) ─────────────────
     echo ""
     echo "[2/4] Building Docker image on ${REMOTE_HOST}..."
-    ssh "${REMOTE_HOST}" "cd ${REMOTE_DIR} && docker build --build-arg SOURCE_COMMIT=${SOURCE_COMMIT} -t ${OCIR_REPO}:${TAG} -t ${OCIR_REPO}:latest ."
+    ssh "${REMOTE_HOST}" "cd ${REMOTE_DIR} && docker build --build-arg SOURCE_COMMIT=${SOURCE_COMMIT} --build-arg BUILD_VERSION=${TAG} -t ${OCIR_REPO}:${TAG} -t ${OCIR_REPO}:latest ."
     echo "[2/4] Build complete: ${OCIR_REPO}:${TAG}"
 
     # ── 3. Push to OCIR ────────────────────────────────

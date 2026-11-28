@@ -1,7 +1,7 @@
 """GET /api/version — returns image tag + git SHA + schema version.
 
 Fed by env vars the build pipeline stamps into the container:
-    APP_IMAGE_TAG, GIT_SHA, SCHEMA_VERSION
+    BUILD_VERSION (fallback APP_IMAGE_TAG), SOURCE_COMMIT (fallback GIT_SHA), SCHEMA_VERSION
 Absence falls back to ``unknown``.
 
 Having this endpoint means:
@@ -25,8 +25,8 @@ router = APIRouter(tags=["meta"])
 
 def build_identity() -> dict[str, str]:
     return {
-        "source_commit": os.getenv("GIT_SHA") or "unknown",
-        "version": os.getenv("APP_IMAGE_TAG") or "unknown",
+        "source_commit": os.getenv("SOURCE_COMMIT") or os.getenv("GIT_SHA") or "unknown",
+        "version": os.getenv("BUILD_VERSION") or os.getenv("APP_IMAGE_TAG") or "unknown",
     }
 
 
@@ -34,7 +34,7 @@ def build_identity() -> dict[str, str]:
 async def version() -> dict[str, Any]:
     return {
         "service": os.getenv("APP_NAME", "octo-drone-shop"),
-        "image_tag": os.getenv("APP_IMAGE_TAG", "unknown"),
+        "image_tag": build_identity()["version"],
         "git_sha": build_identity()["source_commit"],
         "schema_version": os.getenv("SCHEMA_VERSION", "unknown"),
         "environment": os.getenv("ENVIRONMENT", "unknown"),
