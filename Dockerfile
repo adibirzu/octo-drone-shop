@@ -37,9 +37,12 @@ RUN pip install --upgrade pip setuptools wheel && \
 FROM ${PYTHON_BASE}
 
 ARG SOURCE_COMMIT
+ARG BUILD_VERSION
 RUN test "${#SOURCE_COMMIT}" -eq 40 && printf '%s' "${SOURCE_COMMIT}" | grep -Eq '^[0-9a-f]{40}$'
 
-ENV GIT_SHA=${SOURCE_COMMIT} \
+ENV SOURCE_COMMIT=${SOURCE_COMMIT} \
+    GIT_SHA=${SOURCE_COMMIT} \
+    BUILD_VERSION=${BUILD_VERSION} \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/usr/local/bin:${PATH}"

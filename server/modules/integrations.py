@@ -24,7 +24,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import select, text
 
 from server.active_flags import ACTIVE_FLAG
-from server.auth_security import require_internal_service
+from server.auth_security import require_admin_or_internal_service, require_internal_service
 from server.config import cfg
 from server.crm_catalog_sync import apply_catalog_sync
 from server.database import Product, get_db
@@ -636,6 +636,7 @@ async def crm_sync_order(payload: dict, request: Request):
 
     Creates a distributed trace spanning both services.
     """
+    require_admin_or_internal_service(request)
     return await sync_order_to_crm(
         order_id=int(payload.get("order_id", 0) or 0),
         customer_email=payload.get("customer_email", ""),
@@ -645,8 +646,9 @@ async def crm_sync_order(payload: dict, request: Request):
 
 
 @router.post("/crm/sync-customers")
-async def crm_sync_customers(payload: dict | None = None):
+async def crm_sync_customers(request: Request, payload: dict | None = None):
     """Force a customer sync from enterprise-crm-portal into the local customer table."""
+    require_admin_or_internal_service(request)
     payload = payload or {}
     return await sync_customers_from_crm(
         force=bool(payload.get("force", True)),
@@ -657,10 +659,12 @@ async def crm_sync_customers(payload: dict | None = None):
 
 @router.get("/crm/customers")
 async def crm_customers(
+    request: Request,
     refresh: bool = Query(default=False),
     limit: int = Query(default=50, ge=1, le=500),
 ):
     """List locally persisted customers with optional CRM refresh."""
+    require_admin_or_internal_service(request)
     sync = await sync_customers_from_crm(force=refresh, limit=limit, source="customers_endpoint")
     customers = await list_synced_customers(limit=limit)
     return {

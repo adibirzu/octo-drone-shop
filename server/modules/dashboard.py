@@ -13,6 +13,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import selectinload
 
 from server.active_flags import ACTIVE_FLAG
+from server.auth_security import require_admin_or_internal_service
 from server.config import cfg
 from server.database import Customer, Order, Product, Ticket, get_db
 from server.modules.integrations import CRM_SYNC_STATE, sync_customers_from_crm, sync_order_to_crm
@@ -269,6 +270,7 @@ async def dashboard_catalog(request: Request):
 @router.post("/demo/customer")
 @router.post("/demo/company")
 async def create_demo_customer(payload: DemoCustomerRequest, request: Request):
+    require_admin_or_internal_service(request)
     tracer = tracer_fn()
     company_name = (payload.company or payload.contact_name or "Octo Demo Air Systems").strip()
     contact_name = (payload.contact_name or payload.company or "Demo Buyer").strip()
@@ -319,6 +321,7 @@ async def create_demo_customer(payload: DemoCustomerRequest, request: Request):
 
 @router.post("/demo/orders")
 async def generate_demo_orders(payload: DemoOrderRequest, request: Request):
+    require_admin_or_internal_service(request)
     tracer = tracer_fn()
     requested_status = (payload.status or "processing").strip().lower()
     created_orders: list[dict] = []
@@ -422,7 +425,8 @@ async def generate_demo_orders(payload: DemoOrderRequest, request: Request):
 
 
 @router.post("/demo/sync-customers")
-async def sync_demo_customers(payload: dict | None = None):
+async def sync_demo_customers(request: Request, payload: dict | None = None):
+    require_admin_or_internal_service(request)
     force = True if payload is None else bool(payload.get("force", True))
     limit = 200 if payload is None else max(1, min(int(payload.get("limit", 200) or 200), 500))
     return await sync_customers_from_crm(force=force, limit=limit, source="dashboard_demo")
