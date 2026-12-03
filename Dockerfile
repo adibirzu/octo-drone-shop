@@ -16,7 +16,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) -exec sed -i 's|http://|https://|g' {} + && \
+    apt-get update && apt-get install -y --no-install-recommends \
         gcc build-essential ca-certificates && \
     rm -rf /var/lib/apt/lists/*
 
@@ -48,7 +49,8 @@ ENV SOURCE_COMMIT=${SOURCE_COMMIT} \
     PATH="/usr/local/bin:${PATH}"
 
 # Runtime dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN find /etc/apt -type f \( -name '*.list' -o -name '*.sources' \) -exec sed -i 's|http://|https://|g' {} + && \
+    apt-get update && apt-get install -y --no-install-recommends \
         curl ca-certificates && \
     rm -rf /var/lib/apt/lists/* && \
     useradd --create-home --shell /bin/bash --uid 10001 appuser
@@ -58,7 +60,7 @@ COPY --from=builder /install /usr/local
 WORKDIR /app
 COPY server /app/server
 
-RUN chown -R appuser:appuser /app
+RUN chmod -R a+rX /app && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8080

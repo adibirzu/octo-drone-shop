@@ -228,8 +228,8 @@ async def ready():
             async with get_db() as db:
                 await db.execute(select(1))
                 db_ok = True
-        except Exception as e:
-            span.set_attribute("health.db_error", str(e))
+        except Exception:
+            span.set_attribute("health.db_error", "database unavailable")
         from server.observability.oci_monitoring import set_db_latency
         set_db_latency(round((__import__("time").monotonic() - _db_start) * 1000, 2))
 
