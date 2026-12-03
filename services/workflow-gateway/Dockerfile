@@ -6,7 +6,8 @@ RUN go mod download
 COPY . .
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /out/workflow-gateway ./cmd/workflow-gateway
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -o /out/workflow-gateway ./cmd/workflow-gateway \
+    && chmod -R a+rX /out
 
 FROM gcr.io/distroless/base-debian12
 WORKDIR /app
