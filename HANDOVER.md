@@ -13,9 +13,9 @@ Start from a fresh checkout of `main`. Follow the repository's validation instru
 | File | Purpose |
 | --- | --- |
 | [README.md](README.md) | Project overview |
-| [docs/install-guide.md](docs/install-guide.md) | Install sequence |
+| [docs/install-guide.md](docs/install-guide.md) | Install sequence and `/ready` verification |
 | [docs/local-ci-gate.md](docs/local-ci-gate.md) | Local verification |
-| [docs/api-error-contracts.md](docs/api-error-contracts.md) | API error and readiness behavior |
+| [docs/api-error-contracts.md](docs/api-error-contracts.md) | API error responses |
 | [docs/technical-architecture.md](docs/technical-architecture.md) | Application boundaries |
 
 ## Recently landed on main
