@@ -79,10 +79,18 @@ jobs:
 
   container-scan:
     runs-on: ubuntu-latest
-    if: ${{ hashFiles('Dockerfile') != '' }}
     steps:
       - uses: actions/checkout@v4
+      - name: Discover Dockerfile
+        id: dockerfile
+        run: |
+          if [ -f Dockerfile ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: aquasecurity/trivy-action@0.24.0
+        if: steps.dockerfile.outputs.found == 'true'
         with:
           scan-type: 'config'
           scan-ref: '.'
