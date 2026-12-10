@@ -51,8 +51,9 @@ import httpx
 import jwt
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
+from server.active_flags import ActiveFlag
 from server.auth_security import SESSION_COOKIE_NAME, _secret_bytes, issue_token
 from server.config import cfg
 from server.database import get_db
@@ -302,8 +303,8 @@ async def _upsert_sso_user(claims: dict[str, Any]) -> dict[str, Any]:
         await db.execute(
             text(
                 "INSERT INTO users (username, email, password_hash, role, is_active) "
-                "VALUES (:u, :e, :p, :r, 1)"
-            ),
+                "VALUES (:u, :e, :p, :r, :active_flag)"
+            ).bindparams(bindparam("active_flag", value=True, type_=ActiveFlag("users"))),
             {"u": username, "e": email, "p": f"sso:{sub}", "r": role},
         )
         created = await db.execute(

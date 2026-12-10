@@ -20,6 +20,7 @@ from server.active_flags import detect_postgres_integer_flags
 from server.crm_catalog_sync import apply_catalog_sync
 from server.database import Base, Coupon, Product, Service, User, Warehouse
 from server.modules import admin, analytics, catalogue, dashboard, integrations, services, shipping, shop, synthetic_users
+from server.modules import sso
 from server.observability import oci_monitoring
 
 
@@ -361,6 +362,23 @@ def test_admin_can_create_an_active_user(catalog, sqlite_engine, monkeypatch):
     assert response.status_code == 200
     with Session(sqlite_engine) as session:
         assert session.scalar(select(User.is_active).where(User.username == "fixture-user")) == 1
+
+
+@pytest.mark.asyncio
+async def test_sso_creates_an_active_user(dialect, sqlite_engine, monkeypatch):
+    @asynccontextmanager
+    async def get_db():
+        with Session(sqlite_engine) as session:
+            yield DialectCheckedSession(session, dialect)
+            session.commit()
+
+    monkeypatch.setattr(sso, "get_db", get_db)
+
+    user = await sso._upsert_sso_user({"email": "sso-user@example.invalid", "sub": "fixture-subject"})
+
+    assert user["is_active"] == 1
+    with Session(sqlite_engine) as session:
+        assert session.get(User, user["id"]).is_active == 1
 
 
 @pytest.mark.asyncio
