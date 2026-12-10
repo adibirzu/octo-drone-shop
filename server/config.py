@@ -168,7 +168,7 @@ class Config:
     _idcs_redirect_uri = _env_value("IDCS_REDIRECT_URI", "")
     idcs_scope = _env_value("IDCS_SCOPE", "openid profile email")
     _idcs_post_logout_redirect = _env_value("IDCS_POST_LOGOUT_REDIRECT", "")
-    # JWKS verification can be disabled in air-gapped dev only.
+    # Disabling verification prevents IDCS sign-in.
     idcs_verify_jwt = _env_value("IDCS_VERIFY_JWT", "true").lower() in ("1", "true", "yes")
 
     # ── Splunk HEC ──

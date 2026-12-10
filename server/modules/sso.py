@@ -207,10 +207,7 @@ async def _verify_id_token(id_token: str) -> dict[str, Any]:
     mismatch to handle key rotation transparently.
     """
     if not cfg.idcs_verify_jwt:
-        # Allowed only in air-gapped dev where JWKS isn't reachable. Logs the
-        # bypass so it shows up in audit dashboards.
-        logger.warning("IDCS_VERIFY_JWT=false — skipping ID token signature verification")
-        return jwt.decode(id_token, options={"verify_signature": False})
+        raise HTTPException(status_code=503, detail="ID token verification is required")
 
     try:
         unverified = jwt.get_unverified_header(id_token)
@@ -242,6 +239,33 @@ async def _verify_id_token(id_token: str) -> dict[str, Any]:
 
 
 # ── User upsert ────────────────────────────────────────────────────────
+
+
+def _email_claim(claims: dict[str, Any], fields: tuple[str, ...]) -> str:
+    for field in fields:
+        value = claims.get(field)
+        if isinstance(value, str) and "@" in value:
+            return value.strip()
+    return ""
+
+
+async def _userinfo_email(access_token: str, subject: str) -> str:
+    if urlsplit(cfg.idcs_domain_url).scheme != "https":
+        raise HTTPException(status_code=503, detail="IDCS UserInfo requires HTTPS")
+    try:
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            response = await client.get(
+                f"{cfg.idcs_domain_url}/oauth2/v1/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        response.raise_for_status()
+        claims = response.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=502, detail="IDCS UserInfo unavailable") from None
+
+    if not isinstance(claims, dict) or claims.get("sub") != subject:
+        raise HTTPException(status_code=400, detail="IDCS UserInfo subject mismatch")
+    return _email_claim(claims, ("email", "user_email", "preferred_username", "name"))
 
 
 async def _upsert_sso_user(claims: dict[str, Any]) -> dict[str, Any]:
@@ -580,7 +604,18 @@ async def sso_callback(
             return RedirectResponse(url="/login?sso_error=missing_id_token", status_code=302)
 
         claims = await _verify_id_token(id_token)
-        user = await _upsert_sso_user(claims)
+        subject = claims.get("sub")
+        if not isinstance(subject, str) or not subject.strip():
+            raise HTTPException(status_code=400, detail="ID token missing email/sub")
+
+        email = _email_claim(claims, ("email", "user_email", "preferred_username", "sub"))
+        access_token = tokens.get("access_token")
+        if not email and isinstance(access_token, str) and access_token:
+            email = await _userinfo_email(access_token, subject)
+        if not email:
+            raise HTTPException(status_code=400, detail="ID token missing email/sub")
+
+        user = await _upsert_sso_user({**claims, "email": email})
         bearer = issue_token(
             user_id=int(user["id"]),
             username=str(user["username"]),
