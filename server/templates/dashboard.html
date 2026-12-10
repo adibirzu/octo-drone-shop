@@ -324,7 +324,7 @@ function renderFeaturedProducts(products) {
     }
     grid.innerHTML = products.map(product => `
         <article class="featured-product">
-            <img src="${product.image_url || ''}" alt="${product.name || 'Product'}" onerror="this.style.display='none'">
+            <img src="${product.image_url || ''}" alt="${product.name || 'Product'}" data-hide-on-error="true">
             <div class="featured-product-body">
                 <span class="chip">${product.category || 'Uncategorised'}</span>
                 <h4>${product.name || '-'}</h4>
@@ -337,6 +337,13 @@ function renderFeaturedProducts(products) {
         </article>
     `).join('');
 }
+
+document.addEventListener('error', (e) => {
+    const target = e.target;
+    if (target instanceof HTMLImageElement && target.dataset.hideOnError === 'true') {
+        target.style.display = 'none';
+    }
+}, true);
 
 loadDashboard();
 </script>

@@ -37,3 +37,19 @@ def test_html_templates_nonce_all_inline_scripts():
         assert all('nonce="{{ csp_nonce }}"' in tag for tag in script_tags), (
             f"{name} must nonce all script tags"
         )
+
+
+def test_templates_and_static_js_have_no_inline_event_handlers():
+    root = Path(__file__).resolve().parents[1]
+    pages = (root / "server" / "templates").rglob("*.html")
+    scripts = (root / "server" / "static").rglob("*.js")
+    handler = re.compile(r"\s(on(?:click|error|change|submit|input|keyup|load))\s*=", re.IGNORECASE)
+    violations = []
+
+    for path in sorted([*pages, *scripts]):
+        content = path.read_text(encoding="utf-8")
+        for match in handler.finditer(content):
+            line = content.count("\n", 0, match.start(1)) + 1
+            violations.append(f"{path.relative_to(root)}:{line}: {match[1]}")
+
+    assert not violations, "Inline DOM event handler attributes:\n" + "\n".join(violations)
