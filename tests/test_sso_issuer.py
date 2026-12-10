@@ -58,18 +58,28 @@ def idcs(request, monkeypatch, app_factory, signing_key):
         provider.get(f"{domain}/admin/v1/SigningCert/jwk").respond(200, json={"keys": [jwk]})
         exchange = provider.post(f"{domain}/oauth2/v1/token")
 
-        def callback(changes=None):
+        userinfo = provider.get(f"{domain}/oauth2/v1/userinfo")
+
+        def callback(changes=None, *, access_token=None):
             now = int(time.time())
             claims = {
                 "sub": "customer",
+                "email": "customer@example.test",
                 "iss": discovery,
                 "aud": settings.idcs_client_id,
                 "iat": now - 60,
                 "exp": now + 60,
             }
-            claims.update(changes or {})
+            for name, value in (changes or {}).items():
+                if value is None:
+                    claims.pop(name, None)
+                else:
+                    claims[name] = value
             token = jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": jwk["kid"]})
-            exchange.respond(200, json={"id_token": token})
+            tokens = {"id_token": token}
+            if access_token is not None:
+                tokens["access_token"] = access_token
+            exchange.respond(200, json=tokens)
             login = client.get("/api/auth/sso/login", follow_redirects=False)
             assert login.status_code == 302
             state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
@@ -79,12 +89,12 @@ def idcs(request, monkeypatch, app_factory, signing_key):
                 follow_redirects=False,
             )
 
-        yield callback, metadata, upsert
+        yield callback, metadata, upsert, userinfo
 
 
 @pytest.mark.parametrize("idcs", [(DOMAIN, f"{DOMAIN}/", "")], indirect=True)
 def test_callback_accepts_canonical_oci_issuer_and_caches_discovery(idcs):
-    callback, metadata, _ = idcs
+    callback, metadata, _, _ = idcs
     for _ in range(2):
         response = callback({"iss": OCI_ISSUER})
         assert response.status_code == 302, response.text
@@ -107,7 +117,7 @@ def test_callback_accepts_canonical_oci_issuer_and_caches_discovery(idcs):
 def test_callback_accepts_oci_issuer_aliases_without_discovery_aliases(
     idcs, discovery_available, issuer
 ):
-    callback, metadata, _ = idcs
+    callback, metadata, _, _ = idcs
     if not discovery_available:
         metadata.respond(503)
 
@@ -125,7 +135,7 @@ def test_callback_accepts_oci_issuer_aliases_without_discovery_aliases(
     indirect=True,
 )
 def test_callback_matches_discovery_issuer_across_default_port_and_slash(idcs):
-    callback, _, _ = idcs
+    callback, _, _, _ = idcs
     response = callback({"iss": "https://issuer.example.test/tenant"})
     assert response.status_code == 302, response.text
 
@@ -134,7 +144,7 @@ def test_callback_matches_discovery_issuer_across_default_port_and_slash(idcs):
     "idcs", [(DOMAIN, OCI_ISSUER, "https://override.example.test/")], indirect=True
 )
 def test_callback_uses_only_the_explicit_issuer_override(idcs):
-    callback, metadata, _ = idcs
+    callback, metadata, _, _ = idcs
     response = callback({"iss": "https://override.example.test/"})
     assert response.status_code == 302, response.text
     assert callback().status_code == 401
@@ -152,7 +162,7 @@ def test_callback_uses_only_the_explicit_issuer_override(idcs):
     ids=["issuer", "audience", "expiry", "issued-at"],
 )
 def test_callback_rejects_invalid_claims(idcs, claims):
-    callback, _, upsert = idcs
+    callback, _, upsert, _ = idcs
     response = callback(claims)
     assert response.status_code == 401, response.text
     assert SESSION_COOKIE_NAME not in response.cookies
@@ -165,16 +175,94 @@ def test_callback_rejects_invalid_claims(idcs, claims):
     indirect=True,
 )
 def test_callback_limits_canonical_oci_issuer_to_identity_domains(idcs):
-    callback, _, _ = idcs
+    callback, _, _, _ = idcs
     response = callback({"iss": OCI_ISSUER})
     assert response.status_code == 401, response.text
 
 
 def test_callback_uses_trusted_defaults_and_retries_when_discovery_is_unavailable(idcs):
-    callback, metadata, _ = idcs
+    callback, metadata, _, _ = idcs
     metadata.respond(503)
     response = callback({"iss": DOMAIN.removesuffix(":443") + "/"})
     assert response.status_code == 302, response.text
     metadata.respond(200, json={"issuer": "https://issuer.example.test/"})
     response = callback({"iss": "https://issuer.example.test/"})
     assert response.status_code == 302, response.text
+
+
+@pytest.mark.parametrize("field", ["email", "user_email", "preferred_username", "name"])
+def test_callback_uses_bound_userinfo_email_for_subject_only_token(idcs, field):
+    callback, _, upsert, userinfo = idcs
+    access_token = uuid4().hex
+    userinfo.respond(200, json={"sub": "customer", field: "shopper@example.test"})
+
+    response = callback({"email": None}, access_token=access_token)
+
+    assert response.status_code == 302, response.text
+    assert response.headers["location"] == "/"
+    assert SESSION_COOKIE_NAME in response.cookies
+    assert userinfo.call_count == 1
+    assert userinfo.calls.last.request.headers["Authorization"] == f"Bearer {access_token}"
+    upsert.assert_awaited_once()
+    assert upsert.await_args.args[0]["email"] == "shopper@example.test"
+    assert upsert.await_args.args[0]["sub"] == "customer"
+
+
+@pytest.mark.parametrize("field", ["user_email", "preferred_username", "sub"])
+def test_callback_prefers_verified_email_like_claims(idcs, field):
+    callback, _, upsert, userinfo = idcs
+
+    response = callback({"email": None, field: "shopper@example.test"}, access_token=uuid4().hex)
+
+    assert response.status_code == 302, response.text
+    assert SESSION_COOKIE_NAME in response.cookies
+    assert not userinfo.called
+    upsert.assert_awaited_once()
+    assert upsert.await_args.args[0]["email"] == "shopper@example.test"
+
+
+def test_callback_requires_verified_subject_before_userinfo(idcs):
+    callback, _, upsert, userinfo = idcs
+
+    response = callback({"sub": "", "email": None}, access_token=uuid4().hex)
+
+    assert response.status_code == 400
+    assert SESSION_COOKIE_NAME not in response.cookies
+    assert not userinfo.called
+    upsert.assert_not_awaited()
+
+
+@pytest.mark.parametrize("userinfo_sub", [None, "different-customer"])
+def test_callback_rejects_unbound_userinfo(idcs, userinfo_sub):
+    callback, _, upsert, userinfo = idcs
+    userinfo.respond(200, json={"sub": userinfo_sub, "email": "shopper@example.test"})
+
+    response = callback({"email": None}, access_token=uuid4().hex)
+
+    assert response.status_code == 400
+    assert SESSION_COOKIE_NAME not in response.cookies
+    upsert.assert_not_awaited()
+
+
+@pytest.mark.parametrize("upstream_status", [302, 401, 503])
+def test_callback_handles_userinfo_http_errors(idcs, upstream_status):
+    callback, _, upsert, userinfo = idcs
+    userinfo.respond(upstream_status, json={"sub": "customer", "email": "shopper@example.test"})
+
+    response = callback({"email": None}, access_token=uuid4().hex)
+
+    assert response.status_code == 502
+    assert SESSION_COOKIE_NAME not in response.cookies
+    upsert.assert_not_awaited()
+
+
+def test_callback_rejects_login_when_jwt_verification_is_disabled(idcs, monkeypatch):
+    callback, _, upsert, userinfo = idcs
+    monkeypatch.setattr(sso.cfg, "idcs_verify_jwt", False)
+
+    response = callback(access_token=uuid4().hex)
+
+    assert response.status_code == 503
+    assert SESSION_COOKIE_NAME not in response.cookies
+    assert not userinfo.called
+    upsert.assert_not_awaited()

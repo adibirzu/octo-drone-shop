@@ -32,24 +32,29 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["meta"])
 
 
-# Map of service name → in-cluster base URL. Override via env for VM
-# deployments where everything talks to localhost:port.
-_DEFAULT_TARGETS: dict[str, str] = {
+# Workshop services are probed only when their URLs are explicitly configured.
+_OPTIONAL_SERVICES = (
+    "octo-load-control",
+    "octo-remediator",
+    "octo-object-pipeline",
+    "octo-otel-gateway",
+)
+
+# Map of service name → in-cluster base URL. None marks services with no
+# HTTP surface. An empty URL in OCTO_PLATFORM_STATUS_TARGETS disables a probe.
+_DEFAULT_TARGETS: dict[str, str | None] = {
     "octo-drone-shop": "http://localhost:8080",
     "enterprise-crm-portal": "http://enterprise-crm-portal.enterprise-crm.svc.cluster.local:8080",
-    "octo-load-control": "http://load-control.octo-load-control:8080",
-    "octo-remediator": "http://remediator.octo-remediator:8080",
-    "octo-object-pipeline": "http://object-pipeline.octo-object:8080",
-    "octo-otel-gateway": "http://gateway.octo-otel:13133",
-    "octo-async-worker": "",   # no HTTP surface
-    "octo-cache": "",          # Redis, no HTTP
-    "octo-traffic-generator": "",
-    "octo-browser-runner": "",
-    "octo-edge-fuzz": "",
+    **dict.fromkeys(_OPTIONAL_SERVICES, ""),
+    "octo-async-worker": None,
+    "octo-cache": None,
+    "octo-traffic-generator": None,
+    "octo-browser-runner": None,
+    "octo-edge-fuzz": None,
 }
 
 
-def _targets() -> dict[str, str]:
+def _targets() -> dict[str, str | None]:
     overrides = os.getenv("OCTO_PLATFORM_STATUS_TARGETS", "")
     if not overrides:
         return _DEFAULT_TARGETS
@@ -58,13 +63,17 @@ def _targets() -> dict[str, str]:
     for chunk in overrides.split(","):
         if "=" in chunk:
             n, u = chunk.split("=", 1)
-            out[n.strip()] = u.strip()
+            url = u.strip()
+            out[n.strip()] = "" if url == '""' else url
     return out
 
 
-async def _probe(name: str, base: str) -> dict[str, Any]:
-    if not base:
+async def _probe(name: str, base: str | None) -> dict[str, Any]:
+    if base is None:
         return {"name": name, "reachable": False, "reason": "no-http-surface"}
+    if not base:
+        reason = "optional-not-deployed" if name in _OPTIONAL_SERVICES else "disabled"
+        return {"name": name, "reachable": False, "reason": reason}
     try:
         async with httpx.AsyncClient(timeout=2.0) as client:
             # Try /api/version first (richer), fall back to /health
