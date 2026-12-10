@@ -86,7 +86,7 @@
                     </p>
                     <div class="price-row" style="margin-top: 18px;">
                         <span class="price">$${s.price.toFixed(2)}</span>
-                        <button class="btn btn-outline" onclick="prefetchService('${escapeHtml(s.name)}')">Book</button>
+                        <button class="btn btn-outline" data-prefetch-service="${escapeHtml(s.name)}">Book</button>
                     </div>
                 </div>
             `).join('');
@@ -107,6 +107,13 @@
         // Scroll to form (specifically for mobile views)
         document.getElementById('ticketForm').scrollIntoView({ behavior: 'smooth' });
     }
+
+    document.getElementById('serviceGrid').addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-prefetch-service]');
+        if (btn) {
+            prefetchService(btn.dataset.prefetchService);
+        }
+    });
 
     /**
      * Load open tickets for the current simulated customer

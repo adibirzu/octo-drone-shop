@@ -1056,7 +1056,7 @@ function renderProducts() {
     grid.innerHTML = state.filtered.map(p => `
         <article class="product-card">
             <div class="product-media">
-                <img src="${esc(p.image_url)}" alt="${esc(p.name)}" onerror="this.style.display='none'">
+                <img src="${esc(p.image_url)}" alt="${esc(p.name)}" data-hide-on-error="true">
                 <span class="chip sku-badge">${esc(p.sku || 'SKU')}</span>
                 <span class="chip stock-badge">${esc(p.inventory_badge || `${p.stock || 0} in stock`)}</span>
             </div>
@@ -1106,7 +1106,7 @@ function openQuickView(productId) {
             </div>
             <button class="quick-view-close" type="button" aria-label="Close product details">×</button>
         </div>
-        <img class="quick-view-image" src="${esc(product.image_url)}" alt="${esc(product.name)}" onerror="this.style.display='none'">
+        <img class="quick-view-image" src="${esc(product.image_url)}" alt="${esc(product.name)}" data-hide-on-error="true">
         <p class="helper">${esc(product.description || 'No product description available.')}</p>
         <div class="quick-view-specs">
             ${specs.map(s => `<div class="quick-view-spec"><span>${esc(s.label)}</span><strong>${esc(s.value)}</strong></div>`).join('')}
@@ -1200,7 +1200,7 @@ async function loadCart(usePurchaseJourney = false) {
     }
     list.innerHTML = state.cart.map(item => `
         <div class="cart-item">
-            <img src="${esc(item.image_url)}" alt="${esc(item.name)}" onerror="this.style.display='none'">
+            <img src="${esc(item.image_url)}" alt="${esc(item.name)}" data-hide-on-error="true">
             <div>
                 <strong style="font-size:0.85rem;">${esc(item.name)}</strong>
                 <div class="helper">${item.quantity} × ${money(item.price)}</div>
@@ -1609,6 +1609,13 @@ function rumEvent(name, attrs) {
 }
 
 /* ── Wire events ─────────────────────────────────────────────── */
+document.addEventListener('error', (e) => {
+    const target = e.target;
+    if (target instanceof HTMLImageElement && target.dataset.hideOnError === 'true') {
+        target.style.display = 'none';
+    }
+}, true);
+
 document.getElementById('searchInput').addEventListener('input', applyFilters);
 document.getElementById('sortSelect').addEventListener('change', applyFilters);
 document.getElementById('checkoutForm').addEventListener('submit', submitCheckout);
