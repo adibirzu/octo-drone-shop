@@ -44,7 +44,7 @@ _OPTIONAL_SERVICES = (
 # HTTP surface. An empty URL in OCTO_PLATFORM_STATUS_TARGETS disables a probe.
 _DEFAULT_TARGETS: dict[str, str | None] = {
     "octo-drone-shop": "http://localhost:8080",
-    "enterprise-crm-portal": "http://enterprise-crm-portal.enterprise-crm.svc.cluster.local:8080",
+    "enterprise-crm-portal": "http://enterprise-crm-portal.enterprise-crm.svc.cluster.local:80",
     **dict.fromkeys(_OPTIONAL_SERVICES, ""),
     "octo-async-worker": None,
     "octo-cache": None,

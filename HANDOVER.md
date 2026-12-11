@@ -42,3 +42,13 @@ Open at verification time. The list shows recent dependency updates.
 - S1 identified selective legacy follow-ups, including walletless connection options, generic configuration aliases and a dynamic backend label. Compare them with current main before implementing; do not replay the legacy branch wholesale or replace existing secret precedence and portable SQL behavior. The readiness 503 and metadata probe findings have since been addressed on main.
 - The S1 dependency audit, documentation build and offline gateway verification failed or were unavailable at that time. Re-run the current local gate for present results; a source inventory or local health smoke does not establish provider verification or release acceptance.
 - Legacy dirty workspace changes and identifier-bearing history remain outside this branch's scope. Preserve them and perform a separate privacy review before sharing any historical content.
+
+## 2026-12-11 Spec 6 working branch
+
+- SSO supports subject-only IDCS profiles with a stable synthetic local address,
+  distinct generated usernames and inactive-account denial. Focused tests use
+  signed synthetic tokens, bound UserInfo and SQLite-backed persistence.
+- CRM status defaults to the documented Kubernetes service port 80. Override
+  probes with `OCTO_PLATFORM_STATUS_TARGETS`; see [KB.md](KB.md).
+- Local KAG lookup and verification instructions are in [AGENTS.md](AGENTS.md).
+  Local tests do not establish live IDCS, database, deployment or release acceptance.
