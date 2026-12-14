@@ -888,6 +888,8 @@ def _ensure_missing_columns(engine) -> None:
             "payment_status": "VARCHAR2(50 CHAR)" if dialect == "oracle" else "VARCHAR(50)",
             "payment_required": "NUMBER(1) DEFAULT 1" if dialect == "oracle" else "INTEGER DEFAULT 1",
             "payment_paid_at": "TIMESTAMP",
+            "payment_provider": "VARCHAR2(50 CHAR)" if dialect == "oracle" else "VARCHAR(50)",
+            "payment_provider_reference": "VARCHAR2(128 CHAR)" if dialect == "oracle" else "VARCHAR(128)",
             "checkout_idempotency_key": "VARCHAR2(128 CHAR)" if dialect == "oracle" else "VARCHAR(128)",
             "payment_gateway_request_id": "VARCHAR2(128 CHAR)" if dialect == "oracle" else "VARCHAR(128)",
         }

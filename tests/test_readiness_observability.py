@@ -310,3 +310,26 @@ async def test_declined_checkout_retains_correlated_failure_evidence(
         assert fields["span_id"] == trace.format_span_id(span.context.span_id)
     assert checkout_log["orders.payment_status"] == "failed"
     assert payment_log["span_id"] == final_event["trace"]["span_id"]
+
+
+async def test_ready_reports_configured_observability_without_exposing_values(
+    shop_journey, monkeypatch,
+) -> None:
+    from server.config import cfg
+
+    for name, value in {
+        "oci_apm_endpoint": "https://apm.example.invalid",
+        "oci_apm_private_datakey": "synthetic-private-key",
+        "oci_apm_rum_endpoint": "https://rum.example.invalid",
+        "oci_apm_public_datakey": "synthetic-public-key",
+        "oci_log_id": "synthetic-log-id",
+    }.items():
+        monkeypatch.setattr(cfg, name, value)
+    app, _, _, _ = shop_journey
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://shop.test") as client:
+        response = await client.get("/ready")
+    assert response.status_code == 200
+    assert all(response.json()[name] for name in (
+        "apm_configured", "rum_configured", "logging_configured",
+    ))
+    assert "synthetic-private-key" not in response.text
