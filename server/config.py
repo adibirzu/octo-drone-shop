@@ -138,11 +138,14 @@ class Config:
     # Raw prompts/responses are not emitted by default. When enabled, the
     # LLMetry helper still redacts PII before attaching previews.
     llmetry_capture_content = _env_bool("LLMETRY_CAPTURE_CONTENT", False)
-    langfuse_enabled = _env_bool("LANGFUSE_ENABLED", True)
-    langfuse_host = _env_value(
-        "LANGFUSE_HOST",
-        _env_value("LANGFUSE_BASE_URL", _env_value("LANGFUSE_PUBLIC_URL", "")),
+    langfuse_enabled = _env_bool("LANGFUSE_TRACING_ENABLED", _env_bool("LANGFUSE_ENABLED", True))
+    langfuse_host = (
+        _env_value("LANGFUSE_BASE_URL").strip()
+        or _env_value("LANGFUSE_HOST").strip()
+        or _env_value("ORAFUSE_PUBLIC_URL").strip()
+        or _env_value("LANGFUSE_PUBLIC_URL").strip()
     ).rstrip("/")
+    langfuse_tracing_environment = _env_value("LANGFUSE_TRACING_ENVIRONMENT").strip() or app_env
     langfuse_public_key = _env_secret("LANGFUSE_PUBLIC_KEY", "")
     langfuse_secret_key = _env_secret("LANGFUSE_SECRET_KEY", "")
     langfuse_otel_export_enabled = _env_bool("LANGFUSE_OTEL_EXPORT_ENABLED", True)

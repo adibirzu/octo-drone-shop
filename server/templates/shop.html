@@ -10,7 +10,7 @@
         --shop-line-2: #2a3340;
         --shop-ink: #f1f4f7;
         --shop-muted: #a8b2bd;
-        --shop-dim: #6b7682;
+        --shop-dim: #8d99a6;
         --shop-accent: #6ef0c5;
         --shop-accent-2: #c8ff4a;
         --shop-warm: #ff8a3d;
@@ -151,7 +151,6 @@
         box-shadow: var(--shop-shadow);
         overflow: hidden;
     }
-    .hero-kicker,
     .mono-label {
         font-family: "Geist Mono", ui-monospace, monospace;
         text-transform: uppercase;
@@ -175,15 +174,6 @@
         color: var(--shop-muted);
         line-height: 1.65;
         font-size: 1rem;
-    }
-    .hero-pills {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-    }
-    .hero-pills .chip:first-child {
-        color: var(--shop-accent);
-        border-color: color-mix(in oklab, var(--shop-accent) 36%, var(--shop-line));
     }
     .hero-panel {
         display: grid;
@@ -236,6 +226,7 @@
         margin-left: auto;
     }
     .toolbar-right select {
+        width: auto;
         min-width: 160px;
         font-size: 0.84rem;
         padding: 8px 12px;
@@ -276,6 +267,15 @@
 
     /* ── Product grid ────────────────────────────────────────────── */
     .catalog-area { display: grid; gap: 14px; }
+    .shop-page button:focus-visible,
+    .shop-page a:focus-visible,
+    .shop-page input:focus-visible,
+    .shop-page select:focus-visible,
+    .shop-page textarea:focus-visible,
+    .shop-page summary:focus-visible {
+        outline: 2px solid var(--shop-accent);
+        outline-offset: 3px;
+    }
     .catalog-meta {
         display: flex;
         justify-content: space-between;
@@ -287,7 +287,7 @@
 
     .product-grid {
         display: grid;
-        grid-template-columns: repeat(3, minmax(280px, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 22px;
     }
     .product-card {
@@ -345,11 +345,11 @@
         align-items: center;
     }
     .product-rating { color: var(--shop-accent); font-size: 0.78rem; }
-    .product-body h3 { font-size: 1.08rem; line-height: 1.25; }
+    .product-body h3 { font-size: 1.15rem; line-height: 1.2; letter-spacing: -0.02em; text-wrap: balance; }
     .product-body p {
         color: var(--shop-muted);
-        font-size: 0.82rem;
-        line-height: 1.5;
+        font-size: 0.875rem;
+        line-height: 1.55;
         flex: 1;
         display: -webkit-box;
         -webkit-line-clamp: 3;
@@ -359,19 +359,26 @@
     .spec-chips {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 8px;
+        gap: 6px;
+        margin: 0;
     }
-    .spec-chips .chip {
-        justify-content: space-between;
+    .spec-badge {
+        display: grid;
+        gap: 2px;
+        padding: 6px 9px;
+        border: 1px solid var(--shop-line-2);
         border-radius: var(--shop-radius-sm);
-        font-size: 0.68rem;
-        padding: 7px 8px;
-        text-transform: none;
+        background: var(--shop-bg-2);
+        overflow-wrap: anywhere;
     }
+    .spec-badge dt { color: var(--shop-muted); font-size: 0.75rem; }
+    .spec-badge dd { margin: 0; font-size: 0.875rem; font-weight: 650; }
     .product-footer {
         display: flex;
         justify-content: space-between;
         align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
         margin-top: 6px;
     }
     .product-price {
@@ -397,6 +404,49 @@
 
     /* ── Right sidebar ───────────────────────────────────────────── */
     .shop-sidebar { display: grid; gap: 16px; }
+
+    .checkout-drawer {
+        position: static;
+        width: 100%;
+        max-width: none;
+        color: var(--shop-ink);
+        text-align: left;
+    }
+    .checkout-drawer:modal {
+        position: fixed;
+        inset: 0 0 0 auto;
+        width: min(100%, 28rem);
+        height: 100dvh;
+        max-height: 100dvh;
+        margin: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+        border-radius: 0;
+    }
+    .checkout-drawer:not(:modal) .checkout-drawer-close { display: none; }
+    #buyerSignOutBtn[hidden] { display: none; }
+    .checkout-drawer::backdrop { background: rgb(7 9 12 / 72%); }
+    body:has(.checkout-drawer:modal) { overflow: hidden; }
+    .checkout-actions { display: flex; align-items: center; gap: 8px; }
+    .checkout-form label { display: grid; gap: 4px; font-size: 0.8125rem; color: var(--shop-muted); }
+    .shop-page input::placeholder, .shop-page textarea::placeholder { color: var(--shop-muted); }
+    .checkout-form [type="submit"]:disabled { cursor: not-allowed; opacity: 0.55; }
+    .checkout-banner {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border: 1px solid var(--shop-line-2);
+        border-radius: var(--shop-radius-md);
+        background: var(--shop-bg-2);
+        font-size: 0.875rem;
+        line-height: 1.5;
+    }
+    .checkout-banner:empty { display: none; }
+    .checkout-banner:focus-visible { outline: 2px solid var(--shop-accent); outline-offset: 3px; }
+    .checkout-banner[data-state="success"] { color: var(--shop-accent); }
+    .checkout-banner[data-state="error"] { color: #ff9aab; }
+    .catalog-state { grid-column: 1 / -1; padding: 24px; border: 1px solid var(--shop-line-2); border-radius: 12px; }
+    .catalog-state p { margin: 8px 0 12px; color: var(--shop-muted); }
+    .catalog-state .btn { margin-top: 4px; }
 
     /* Cart */
     .cart-list { display: grid; gap: 8px; margin-bottom: 12px; }
@@ -438,8 +488,10 @@
         font-size: 0.78rem;
         color: var(--shop-muted);
         line-height: 1.45;
+        margin-top: 12px;
     }
-    .checkout-observability-guide strong { color: var(--shop-ink); }
+    .checkout-observability-guide summary { cursor: pointer; color: var(--shop-ink); font-weight: 600; }
+    .checkout-observability-guide[open] summary { margin-bottom: 6px; }
     .checkout-observability-guide ul { margin: 0; padding-left: 18px; }
     .checkout-evidence {
         display: grid;
@@ -452,6 +504,10 @@
         color: var(--shop-muted);
         font-size: 0.76rem;
         overflow-wrap: anywhere;
+    }
+    .checkout-evidence[hidden],
+    .checkout-banner[hidden] {
+        display: none;
     }
     .checkout-evidence code {
         display: block;
@@ -639,13 +695,17 @@
     }
 
     /* ── Responsive ──────────────────────────────────────────────── */
+    @media (prefers-reduced-motion: reduce) {
+        .product-card { transition: none; }
+        .product-card:hover { transform: none; }
+    }
     @media (max-width: 1200px) {
-        .product-grid { grid-template-columns: repeat(2, 1fr); }
+        .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         .shop-hero { grid-template-columns: 1fr; }
     }
     @media (max-width: 960px) {
         .shop-layout { grid-template-columns: 1fr; }
-        .product-grid { grid-template-columns: repeat(2, 1fr); }
+        .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 620px) {
         .shell { width: min(100vw - 20px, 1480px); margin-top: 10px; }
@@ -665,26 +725,18 @@
     <header class="shop-hero">
         <div class="hero-copy">
             <div>
-                <div class="hero-kicker">Demo catalog · Synthetic data · OCI APM traced</div>
                 <h1>The Drone Shop</h1>
                 <p>Mission-ready drone platforms, payloads, radios, batteries, and simulated checkout. All products, orders, prices, payment tokens, and customer data on this demo page are fake and exist only to showcase observability with OCI services.</p>
             </div>
-            <div class="hero-pills">
-                <span class="chip">● Demo inventory</span>
-                <span class="chip">Simulated VISA / Mastercard</span>
-                <span class="chip">Apple Pay / Google Pay</span>
-                <span class="chip">Trace-linked orders</span>
-            </div>
         </div>
         <div class="hero-panel">
-            <div class="mono-label">Commerce workflow</div>
             <div class="hero-metric">
                 <span>Demo signals</span>
                 <strong id="apmChip">APM</strong>
             </div>
             <div class="hero-metric">
-                <span>Order links</span>
-                <strong id="crmChip">Logs</strong>
+                <span>CRM connection</span>
+                <strong id="crmChip">Checking…</strong>
             </div>
             <div class="hero-metric">
                 <span>Cart session</span>
@@ -696,9 +748,9 @@
     <!-- Top toolbar -->
     <div class="shop-toolbar">
         <h2>Catalog</h2>
-        <input class="toolbar-search" id="searchInput" type="search" placeholder="Search drones, payloads, batteries…">
+        <input class="toolbar-search" id="searchInput" type="search" aria-label="Search catalog" placeholder="Search drones, payloads, batteries…">
         <div class="toolbar-right">
-            <select id="sortSelect">
+            <select id="sortSelect" aria-label="Sort catalog">
                 <option value="name">Sort: A–Z</option>
                 <option value="price-asc">Price: Low to High</option>
                 <option value="price-desc">Price: High to Low</option>
@@ -706,12 +758,15 @@
                 <option value="stock-desc">Highest Stock</option>
             </select>
             <span class="chip">Results: <strong id="visibleCount">0</strong></span>
+            <button type="button" class="btn btn-outline" id="openCheckoutDrawer" aria-haspopup="dialog">View cart</button>
         </div>
     </div>
 
+    <div class="checkout-banner" id="cartActivity" role="status"></div>
+
     <!-- Category filter chips -->
     <div class="cat-bar" id="catBar">
-        <button class="cat-btn active" type="button" data-cat="All">All</button>
+        <button class="cat-btn active" type="button" data-cat="All" aria-pressed="true">All</button>
     </div>
 
     <!-- Main content -->
@@ -742,10 +797,13 @@
             </div>
 
             <!-- Cart & Checkout -->
-            <div class="panel" id="cartPanel">
+            <dialog class="checkout-drawer panel" id="cartPanel" open aria-labelledby="checkoutTitle">
                 <div class="section-title">
-                    <h3>Cart & Checkout</h3>
-                    <span class="chip" id="cartChip">0 items</span>
+                    <h3 id="checkoutTitle">Cart &amp; checkout</h3>
+                    <div class="checkout-actions">
+                        <span class="chip" id="cartChip">0 items</span>
+                        <button class="btn btn-outline checkout-drawer-close" id="closeCheckoutDrawer" type="button" autofocus>Close</button>
+                    </div>
                 </div>
                 <div class="cart-list" id="cartList">
                     <div class="helper">Add products to your cart to begin checkout.</div>
@@ -754,30 +812,22 @@
                     <span class="muted">Total</span>
                     <strong id="cartTotal">$0.00</strong>
                 </div>
-                <div class="order-note">Orders, payments, and browser actions emit synthetic traces, logs, and metrics for OCI observability demos.</div>
-                <div class="checkout-observability-guide" id="checkoutObservabilityGuide">
-                    <strong>What this checkout generates</strong>
-                    <ul>
-                        <li>APM spans: <code>shop.checkout</code>, payment authorize, order sync, and ATP SQL with <code>DbOracleSqlId</code>.</li>
-                        <li>RUM actions: add to cart, checkout start, checkout complete/error.</li>
-                        <li>Logs/Log Analytics pivots: <code>Trace ID</code>, <code>Order ID</code>, and <code>Payment Gateway Request ID</code>.</li>
-                    </ul>
-                    <span>After placing an order, copy the captured data below into APM Trace Explorer and the <code>checkout-payment-correlation</code> Log Analytics search.</span>
-                </div>
+                <div class="checkout-banner" id="checkoutStatus" role="status" tabindex="-1" data-testid="checkout-status"></div>
+                <div class="checkout-banner" id="checkoutCrmStatus" role="status" hidden></div>
                 <form class="checkout-form" id="checkoutForm" data-testid="checkout-form">
-                    <input name="customer_name" placeholder="Contact name" data-testid="checkout-name" required>
-                    <input name="customer_email" type="email" placeholder="Contact email" data-testid="checkout-email" required>
-                    <input name="company" placeholder="Company" data-testid="checkout-company">
-                    <input name="customer_phone" placeholder="Phone" data-testid="checkout-phone">
-                    <textarea name="shipping_address" placeholder="Shipping address" data-testid="checkout-address" required></textarea>
-                    <select name="payment_method" data-testid="payment-method" required>
+                    <label>Contact name<input name="customer_name" data-testid="checkout-name" required></label>
+                    <label>Contact email<input name="customer_email" type="email" data-testid="checkout-email" required></label>
+                    <label>Company (optional)<input name="company" data-testid="checkout-company"></label>
+                    <label>Phone (optional)<input name="customer_phone" data-testid="checkout-phone"></label>
+                    <label>Shipping address<textarea name="shipping_address" data-testid="checkout-address" required></textarea></label>
+                    <label>Payment method<select name="payment_method" data-testid="payment-method" required>
                         <option value="" disabled selected>Payment method</option>
                         <option value="credit_card">Credit Card</option>
                         <option value="apple_pay">Apple Pay (simulated)</option>
                         <option value="google_pay">Google Pay (simulated)</option>
                         <option value="bank_transfer">Bank Transfer (Net 30)</option>
                         <option value="crypto">Cryptocurrency</option>
-                    </select>
+                    </select></label>
                     <div class="payment-widget" id="paymentWidget">
                         <div class="payment-card-panel" id="paymentCardPanel">
                             <div class="payment-card-preview">
@@ -791,13 +841,13 @@
                                     <span id="paymentCardExpiryPreview">MM/YY</span>
                                 </div>
                             </div>
-                            <input name="card_number" inputmode="numeric" autocomplete="cc-number" placeholder="Card number 4111 1111 1111 1111" maxlength="23" data-testid="card-number">
+                            <input name="card_number" aria-label="Card number" inputmode="numeric" autocomplete="cc-number" placeholder="Card number 4111 1111 1111 1111" maxlength="23" data-testid="card-number">
                             <div class="payment-network-row">
-                                <input name="card_expiry" inputmode="numeric" autocomplete="cc-exp" placeholder="MM/YY" maxlength="7" data-testid="card-expiry">
-                                <input name="card_cvv" inputmode="numeric" autocomplete="cc-csc" placeholder="CVV" maxlength="4" data-testid="card-cvv">
+                                <input name="card_expiry" aria-label="Expiration date" inputmode="numeric" autocomplete="cc-exp" placeholder="MM/YY" maxlength="7" data-testid="card-expiry">
+                                <input name="card_cvv" aria-label="Security code" inputmode="numeric" autocomplete="cc-csc" placeholder="CVV" maxlength="4" data-testid="card-cvv">
                             </div>
-                            <input name="cardholder_name" autocomplete="cc-name" placeholder="Cardholder name" data-testid="cardholder-name">
-                            <input name="billing_postal_code" autocomplete="postal-code" placeholder="Billing ZIP/postal code" data-testid="billing-postal-code">
+                            <input name="cardholder_name" aria-label="Cardholder name" autocomplete="cc-name" placeholder="Cardholder name" data-testid="cardholder-name">
+                            <input name="billing_postal_code" aria-label="Billing ZIP or postal code" autocomplete="postal-code" placeholder="Billing ZIP/postal code" data-testid="billing-postal-code">
                         </div>
                         <div class="payment-wallet-panel" id="paymentWalletPanel">
                             <div class="wallet-button-row">
@@ -810,12 +860,20 @@
                             <div class="wallet-token-chip" id="walletTokenStatus">Choose a wallet to create a tokenized demo payment.</div>
                         </div>
                     </div>
-                    <input name="coupon_code" placeholder="Coupon code (optional)" data-testid="coupon-code">
-                    <button class="btn" type="submit" id="checkoutSubmitButton" data-testid="place-order-button">Place Order</button>
+                    <label>Coupon code (optional)<input name="coupon_code" data-testid="coupon-code"></label>
+                    <button class="btn" type="submit" id="checkoutSubmitButton" data-testid="place-order-button" disabled>Place Order</button>
                 </form>
-                <div class="helper" id="checkoutStatus" data-testid="checkout-status" style="margin-top:6px;"></div>
                 <div class="checkout-evidence" id="checkoutEvidence" data-testid="checkout-evidence" hidden></div>
-            </div>
+                <details class="checkout-observability-guide" id="checkoutObservabilityGuide">
+                    <summary>What this checkout generates</summary>
+                    <ul>
+                        <li>APM spans: <code>shop.checkout</code>, payment authorize, order sync, and ATP SQL with <code>DbOracleSqlId</code>.</li>
+                        <li>RUM actions: add to cart, checkout start, checkout complete/error.</li>
+                        <li>Logs/Log Analytics pivots: <code>Trace ID</code>, <code>Order ID</code>, and <code>Payment Gateway Request ID</code>.</li>
+                    </ul>
+                    <span>After placing an order, copy the captured data below into APM Trace Explorer and the <code>checkout-payment-correlation</code> Log Analytics search.</span>
+                </details>
+            </dialog>
 
             <!-- Authorized dealers -->
             <div class="panel">
@@ -1025,7 +1083,7 @@ function signOutBuyer() {
 function renderCategories(cats) {
     const bar = document.getElementById('catBar');
     bar.innerHTML = ['All', ...cats].map(c => `
-        <button class="cat-btn${state.category === c ? ' active' : ''}" type="button" data-cat="${esc(c)}">${esc(c)}</button>
+        <button class="cat-btn${state.category === c ? ' active' : ''}" type="button" data-cat="${esc(c)}" aria-pressed="${state.category === c}">${esc(c)}</button>
     `).join('');
     bar.querySelectorAll('.cat-btn').forEach(btn => {
         btn.addEventListener('click', () => {
@@ -1050,7 +1108,15 @@ function renderProducts() {
     const grid = document.getElementById('productGrid');
     document.getElementById('visibleCount').textContent = state.filtered.length;
     if (!state.filtered.length) {
-        grid.innerHTML = '<div class="helper" style="grid-column:1/-1;padding:24px 0;">No products match the current filter. Try clearing the search or selecting a different category.</div>';
+        const filtered = state.category !== 'All' || document.getElementById('searchInput').value;
+        grid.innerHTML = filtered
+            ? '<div class="catalog-state"><strong>No matching products</strong><p>Clear the search and category filters to see the full catalog.</p><button class="btn btn-outline" type="button">Clear filters</button></div>'
+            : '<div class="catalog-state"><strong>The catalog is empty</strong><p>Check back for demo products.</p></div>';
+        grid.querySelector('button')?.addEventListener('click', () => {
+            document.getElementById('searchInput').value = '';
+            document.querySelector('#catBar [data-cat="All"]').click();
+            document.getElementById('searchInput').focus();
+        });
         return;
     }
     grid.innerHTML = state.filtered.map(p => `
@@ -1067,9 +1133,9 @@ function renderProducts() {
                 </div>
                 <h3>${esc(p.name)}</h3>
                 <p>${esc(p.description)}</p>
-                <div class="spec-chips">
-                    ${(p.specs || []).slice(0, 4).map(s => `<span class="chip"><span>${esc(s.label)}</span><strong>${esc(s.value)}</strong></span>`).join('')}
-                </div>
+                <dl class="spec-chips">
+                    ${(p.specs || []).slice(0, 4).map(s => `<div class="spec-badge"><dt>${esc(s.label)}</dt><dd>${esc(s.value)}</dd></div>`).join('')}
+                </dl>
                 <div class="product-footer">
                     <div>
                         <div class="product-price">${money(p.price)}</div>
@@ -1172,7 +1238,7 @@ async function loadStorefront() {
     const be = data.backend || {};
     const crm = data.crm_sync || {};
     document.getElementById('apmChip').textContent = be.apm_configured ? 'APM ready' : 'Demo data';
-    document.getElementById('crmChip').textContent = crm.configured ? 'Order links' : 'Demo mode';
+    document.getElementById('crmChip').textContent = crm.configured ? 'Configured' : 'Demo only';
     renderCategories(data.categories || []);
     renderStats(data.stats || {});
     applyFilters();
@@ -1185,7 +1251,7 @@ async function loadCart(usePurchaseJourney = false) {
         step: 'cart',
         purchaseJourney: usePurchaseJourney,
     });
-    if (!res.ok) return;
+    if (!res.ok) throw new Error('Cart unavailable');
     const data = await res.json();
     state.cart = data.items || [];
     const total = data.total || 0;
@@ -1193,6 +1259,7 @@ async function loadCart(usePurchaseJourney = false) {
     document.getElementById('cartChip').textContent = cartLabel;
     document.getElementById('heroCartChip').textContent = cartLabel;
     document.getElementById('cartTotal').textContent = money(total);
+    document.getElementById('checkoutSubmitButton').disabled = state.checkoutInFlight || !state.cart.length;
     const list = document.getElementById('cartList');
     if (!state.cart.length) {
         list.innerHTML = '<div class="helper">Add products to your cart to begin checkout.</div>';
@@ -1205,7 +1272,7 @@ async function loadCart(usePurchaseJourney = false) {
                 <strong style="font-size:0.85rem;">${esc(item.name)}</strong>
                 <div class="helper">${item.quantity} × ${money(item.price)}</div>
             </div>
-            <button class="btn btn-outline remove-btn" style="font-size:0.75rem;padding:5px 10px;" type="button" data-id="${item.id}">✕</button>
+            <button class="btn btn-outline remove-btn" style="font-size:0.75rem;padding:5px 10px;" type="button" data-id="${item.id}" aria-label="Remove ${esc(item.name)}">Remove</button>
         </div>
     `).join('');
     list.querySelectorAll('.remove-btn').forEach(btn => {
@@ -1223,33 +1290,67 @@ async function addToCart(productId) {
         category: product?.category || '',
         cart_size: state.cart.length,
     });
-    const res = await apiFetch('/api/cart/add', {
-        method: 'POST',
-        headers: jsonApiHeaders({userAction: 'shop.cart.add', step: 'cart', purchaseJourney: true}),
-        body: JSON.stringify({session_id: state.sessionId, product_id: productId, quantity: 1}),
-    }, {
-        userAction: 'shop.cart.add',
-        step: 'cart',
-        purchaseJourney: true,
-    });
-    const data = await res.json();
-    if (!res.ok || data.error) {
-        rumEvent('shop.add_to_cart_error', {product_id: productId, error: data.error || 'unknown'});
-        document.getElementById('checkoutStatus').textContent = data.error || 'Failed to add item.';
-        return;
+    try {
+        const res = await apiFetch('/api/cart/add', {
+            method: 'POST',
+            headers: jsonApiHeaders({userAction: 'shop.cart.add', step: 'cart', purchaseJourney: true}),
+            body: JSON.stringify({session_id: state.sessionId, product_id: productId, quantity: 1}),
+        }, {
+            userAction: 'shop.cart.add',
+            step: 'cart',
+            purchaseJourney: true,
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+            rumEvent('shop.add_to_cart_error', {product_id: productId, error: data.error || 'unknown'});
+            showCartActivity(data.error || 'Could not add that item. Try again.', 'error');
+            return;
+        }
+        state.checkoutIdempotencyKey = '';
+        showCartActivity(`${product?.name || 'Item'} added to cart.`, 'success');
+        await refreshCart(true);
+    } catch (_) {
+        showCartActivity('Could not confirm the cart update. Check your cart before trying again.', 'error');
+        await refreshCart(true);
     }
-    state.checkoutIdempotencyKey = '';
-    await loadCart(true);
 }
 
 async function removeCartItem(itemId) {
-    await apiFetch(`/api/cart/${itemId}`, {method: 'DELETE'}, {
-        userAction: 'shop.cart.remove',
-        step: 'cart',
-        purchaseJourney: true,
-    });
-    state.checkoutIdempotencyKey = '';
-    await loadCart(true);
+    try {
+        const response = await apiFetch(`/api/cart/${itemId}`, {method: 'DELETE'}, {
+            userAction: 'shop.cart.remove',
+            step: 'cart',
+            purchaseJourney: true,
+        });
+        if (!response.ok) throw new Error('Cart update failed');
+        state.checkoutIdempotencyKey = '';
+        await refreshCart(true);
+    } catch (_) {
+        showCartActivity('Could not confirm removal. Check your cart before trying again.', 'error');
+        await refreshCart(true);
+    }
+}
+
+function showCartActivity(message, status) {
+    const drawerOpen = document.getElementById('cartPanel').matches(':modal');
+    const banner = document.getElementById(drawerOpen ? 'checkoutStatus' : 'cartActivity');
+    banner.dataset.state = status;
+    banner.textContent = message;
+}
+
+async function refreshCart(usePurchaseJourney = false) {
+    try {
+        await loadCart(usePurchaseJourney);
+    } catch (_) {
+        state.cart = [];
+        document.getElementById('cartChip').textContent = 'Unavailable';
+        document.getElementById('heroCartChip').textContent = 'Unavailable';
+        document.getElementById('cartTotal').textContent = '—';
+        document.getElementById('checkoutSubmitButton').disabled = true;
+        const list = document.getElementById('cartList');
+        list.innerHTML = '<div class="helper">The cart could not load. <button class="btn btn-outline" type="button">Retry</button></div>';
+        list.querySelector('button').addEventListener('click', () => refreshCart(usePurchaseJourney));
+    }
 }
 
 function updatePaymentPanels() {
@@ -1428,9 +1529,21 @@ function renderCheckoutEvidence(result) {
 }
 
 /* ── Checkout ────────────────────────────────────────────────── */
+function renderCrmOrderStatus(sync) {
+    const banner = document.getElementById('checkoutCrmStatus');
+    banner.hidden = !sync;
+    if (!sync) return;
+    banner.dataset.state = sync.synced ? 'success' : 'neutral';
+    banner.textContent = sync.synced
+        ? 'CRM order synced.'
+        : sync.reason === 'CRM not configured'
+            ? 'Order saved in Shop. CRM sync is not configured.'
+            : 'Order saved in Shop. CRM sync did not complete.';
+}
+
 async function submitCheckout(e) {
     e.preventDefault();
-    if (state.checkoutInFlight) return;
+    if (state.checkoutInFlight || !state.cart.length) return;
     ensurePurchaseJourney('checkout_submit');
     state.checkoutInFlight = true;
     const formEl = e.currentTarget;
@@ -1462,6 +1575,9 @@ async function submitCheckout(e) {
         'payment.card_brand': cardBrand,
         'payment.wallet_type': method === 'apple_pay' || method === 'google_pay' ? method : '',
     });
+    renderCrmOrderStatus(null);
+    document.getElementById('checkoutEvidence').hidden = true;
+    status.dataset.state = 'neutral';
     status.textContent = 'Authorizing payment and placing order…';
     try {
         const res = await apiFetch('/api/shop/checkout', {
@@ -1488,6 +1604,7 @@ async function submitCheckout(e) {
         if (!res.ok || result.error) {
             const errorMessage = checkoutErrorMessage(result, res.status);
             rumEvent('shop.checkout_error', {error: errorMessage, http_status_code: res.status, cart_items: state.cart.length});
+            status.dataset.state = 'error';
             status.textContent = errorMessage;
             return;
         }
@@ -1521,20 +1638,24 @@ async function submitCheckout(e) {
         const verification = gateway.verification || {};
         const verificationText = verification.decision ? ` Verification ${verification.decision}.` : '';
         const paymentRequiredText = result.payment_required ? ' Payment still required.' : ' Order paid.';
+        renderCrmOrderStatus(result.crm_sync);
+        status.dataset.state = 'success';
         status.textContent = `Order #${result.order_id} placed. Payment ${payment.status || 'processed'} via ${payment.provider || paymentLabel}.${gatewayText}${verificationText}${paymentRequiredText} Tracking: ${result.tracking_number} — Total: $${result.total.toLocaleString()}`;
+        status.focus();
         state.checkoutIdempotencyKey = '';
         formEl.reset();
         updatePaymentPanels();
         updateCardPreview();
         rotatePurchaseJourney('checkout_complete');
-        await Promise.all([loadCart(), loadStorefront()]);
+        await Promise.allSettled([refreshCart(), loadStorefront()]);
     } catch (err) {
         rumEvent('shop.checkout_exception', {error: err.message});
-        status.textContent = `Request failed: ${err.message}`;
+        status.dataset.state = 'error';
+        status.textContent = 'Could not confirm the order. Submit again to retry the same checkout.';
     } finally {
         state.checkoutInFlight = false;
         if (submitButton) {
-            submitButton.disabled = false;
+            submitButton.disabled = !state.cart.length;
             submitButton.textContent = originalButtonText;
         }
     }
@@ -1547,6 +1668,7 @@ async function loadShops() {
             userAction: 'shop.locations.load',
             step: 'locations',
         });
+        if (!res.ok) throw new Error('Dealer locations unavailable');
         const data = await res.json();
         const shops = data.shops || [];
         document.getElementById('shopCount').textContent = `${shops.length} locations`;
@@ -1558,7 +1680,10 @@ async function loadShops() {
                     <div class="helper">${esc(s.address)}</div>
                 </div>`).join('')
             : '<div class="helper">No dealer locations on file.</div>';
-    } catch (_) {}
+    } catch (_) {
+        document.getElementById('shopCount').textContent = 'Unavailable';
+        document.getElementById('shopList').textContent = 'Dealer locations could not load.';
+    }
 }
 
 /* ── Analytics ───────────────────────────────────────────────── */
@@ -1619,6 +1744,17 @@ document.addEventListener('error', (e) => {
 document.getElementById('searchInput').addEventListener('input', applyFilters);
 document.getElementById('sortSelect').addEventListener('change', applyFilters);
 document.getElementById('checkoutForm').addEventListener('submit', submitCheckout);
+const checkoutDrawer = document.getElementById('cartPanel');
+const checkoutTrigger = document.getElementById('openCheckoutDrawer');
+checkoutTrigger.addEventListener('click', () => {
+    checkoutDrawer.removeAttribute('open');
+    checkoutDrawer.showModal();
+});
+document.getElementById('closeCheckoutDrawer').addEventListener('click', () => checkoutDrawer.close());
+checkoutDrawer.addEventListener('close', () => {
+    checkoutDrawer.setAttribute('open', '');
+    checkoutTrigger.focus();
+});
 document.querySelector('#checkoutForm [name="payment_method"]').addEventListener('change', updatePaymentPanels);
 document.querySelectorAll('#paymentCardPanel input').forEach(input => input.addEventListener('input', updateCardPreview));
 document.querySelectorAll('.wallet-sim-button').forEach(btn => {
@@ -1644,7 +1780,7 @@ document.addEventListener('keydown', (event) => {
         updateCardPreview();
         await Promise.all([
             loadStorefront(),
-            loadCart(),
+            refreshCart(),
             loadShops(),
             trackPageView().catch(() => {}),
         ]);
@@ -1657,7 +1793,7 @@ document.addEventListener('keydown', (event) => {
     } catch (err) {
         rumEvent('shop.page_load_error', {error: err.message, load_time_ms: Date.now() - _bootStart});
         document.getElementById('productGrid').innerHTML =
-            `<div class="helper" style="grid-column:1/-1;color:var(--rose);">Failed to load catalog: ${esc(err.message)}</div>`;
+            '<div class="catalog-state"><strong>Catalog unavailable</strong><p>Reload the page to try again.</p><a class="btn btn-outline" href="/shop">Reload catalog</a></div>';
     }
 })();
 </script>

@@ -10,7 +10,7 @@ def test_assistant_llmetry_uses_hashes_not_raw_prompt_content() -> None:
         message="Can jane@example.test use card 4111 1111 1111 1111 for a Skydio X10?",
         answer="The Skydio X10 supports public safety payloads.",
         provider="oci_genai",
-        model_id="cohere.command-r-08-2024",
+        model_id="xai.grok-4.7",
         usage={"input_tokens": 11, "output_tokens": 7},
         documents_grounded=3,
         guardrail_allowed=True,

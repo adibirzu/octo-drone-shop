@@ -47,6 +47,9 @@ def env(monkeypatch: pytest.MonkeyPatch) -> Iterator[pytest.MonkeyPatch]:
         "LLMETRY_STORE_ENABLED",
         "LLMETRY_CAPTURE_CONTENT",
         "LANGFUSE_ENABLED",
+        "LANGFUSE_TRACING_ENABLED",
+        "LANGFUSE_TRACING_ENVIRONMENT",
+        "ORAFUSE_PUBLIC_URL",
         "LANGFUSE_HOST",
         "LANGFUSE_PROJECT_NAME",
         "LANGFUSE_PROJECT",
@@ -209,3 +212,21 @@ class TestBlankNumericEnvDefaults:
         assert cfg.java_apm_timeout_seconds == 3.0
         assert cfg.port == 8080
         assert cfg.workflow_poll_seconds == 90
+
+
+def test_langfuse_standard_url_precedence_and_tracing_environment(env):
+    env.setenv("ORAFUSE_PUBLIC_URL", "https://orafuse.example.test/")
+    env.setenv("LANGFUSE_TRACING_ENVIRONMENT", "demo-eu")
+    env.setenv("LANGFUSE_PUBLIC_KEY", "synthetic-public")
+    env.setenv("LANGFUSE_SECRET_KEY", "synthetic-secret")
+    cfg = _fresh_config(env)
+    assert cfg.langfuse_host == "https://orafuse.example.test"
+    assert cfg.langfuse_tracing_environment == "demo-eu"
+    assert cfg.langfuse_configured
+
+    env.setenv("LANGFUSE_HOST", "https://legacy.example.test")
+    env.setenv("LANGFUSE_BASE_URL", "https://primary.example.test")
+    env.setenv("LANGFUSE_TRACING_ENABLED", "false")
+    cfg = _fresh_config(env)
+    assert cfg.langfuse_host == "https://primary.example.test"
+    assert not cfg.langfuse_configured

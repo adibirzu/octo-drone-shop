@@ -283,6 +283,7 @@
         }
       }
       @media (max-width: 720px) {
+        .topbar { position: static; }
         .shell {
           width: min(100vw - 16px, 100%);
           margin-top: 10px;
@@ -316,9 +317,9 @@
           </div>
         </div>
         <nav class="nav-links">
-          <a href="/" {% if module == 'dashboard' or not module %}class="active" {% endif %}>Workspace</a>
-          <a href="/shop" {% if module == 'shop' %}class="active" {% endif %}>Drone Shop</a>
-          <a href="/services" {% if module == 'services' %}class="active" {% endif %}>Services & Support</a>
+          <a href="/" {% if module == 'dashboard' or not module %}class="active" aria-current="page" {% endif %}>Workspace</a>
+          <a href="/shop" {% if module == 'shop' %}class="active" aria-current="page" {% endif %}>Drone Shop</a>
+          <a href="/services" {% if module == 'services' %}class="active" aria-current="page" {% endif %}>Services & Support</a>
         </nav>
       </header>
 
