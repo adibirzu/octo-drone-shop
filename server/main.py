@@ -1,5 +1,6 @@
 """OCTO Drone Shop main application entry point."""
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -13,6 +14,7 @@ from sqlalchemy import select
 
 from server.config import cfg
 from server.database import engine, get_db, init_tables, seed_data, sync_engine
+from server.observability import llmetry
 from server.observability.otel_setup import init_otel, get_tracer, instrument_fastapi_app
 from server.observability.logging_sdk import push_log
 from server.observability.metrics import init_metrics, runtime_metrics
@@ -96,9 +98,13 @@ async def lifespan(app: FastAPI):
         "app.apm_configured": cfg.apm_configured,
         "app.db_type": cfg.database_target_label,
     })
-    yield
-    stop_monitoring()
-    push_log("INFO", "OCTO Drone Shop shutting down")
+    await asyncio.to_thread(llmetry.initialize_langfuse)
+    try:
+        yield
+    finally:
+        stop_monitoring()
+        await asyncio.to_thread(llmetry.flush_langfuse)
+        push_log("INFO", "OCTO Drone Shop shutting down")
 
 
 app = FastAPI(

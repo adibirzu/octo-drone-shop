@@ -35,9 +35,11 @@ def _chat_sync(message: str, documents: list[dict[str, str]]) -> dict[str, Any]:
         kwargs["signer"] = signer
     client = oci.generative_ai_inference.GenerativeAiInferenceClient(client_config, **kwargs)
 
+    catalog_documents = [{**document, "id": f"catalog-{index}"} for index, document in enumerate(documents)]
+    source_titles = {document["id"]: document.get("title", "") for document in catalog_documents}
     request = oci.generative_ai_inference.models.CohereChatRequest(
         message=message,
-        documents=documents,
+        documents=catalog_documents,
         preamble_override=(
             "You are OCTO Drone Advisor. Answer only with grounded drone product and operations guidance. "
             "Use ATP catalog facts, be concise, cite SKUs when useful, and call out when a detail is not in the catalog. "
@@ -57,15 +59,24 @@ def _chat_sync(message: str, documents: list[dict[str, str]]) -> dict[str, Any]:
     payload = response.data
     chat_response = payload.chat_response
     usage = getattr(chat_response, "usage", None)
+    citations = []
+    for citation in (getattr(chat_response, "citations", None) or [])[:12]:
+        excerpt = (citation.text or "").strip()[:500]
+        if excerpt:
+            sources = dict.fromkeys(
+                source_titles[doc_id] for doc_id in citation.document_ids or [] if source_titles.get(doc_id)
+            )
+            citations.append({"text": excerpt, "sources": list(sources)})
     return {
         "answer": getattr(chat_response, "text", "") or "",
         "provider": "oci_genai",
-        "model_id": getattr(payload, "model_id", cfg.oci_genai_model_id),
+        "model_id": getattr(payload, "model_id", None) or cfg.oci_genai_model_id,
         "model_version": getattr(payload, "model_version", ""),
         "usage": {
-            "input_tokens": getattr(usage, "input_tokens", None),
-            "output_tokens": getattr(usage, "output_tokens", None),
+            "input_tokens": getattr(usage, "prompt_tokens", getattr(usage, "input_tokens", None)),
+            "output_tokens": getattr(usage, "completion_tokens", getattr(usage, "output_tokens", None)),
         },
+        "citations": citations,
     }
 
 

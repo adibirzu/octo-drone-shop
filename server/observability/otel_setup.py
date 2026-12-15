@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import os
 import time
-from base64 import b64encode
 from contextlib import contextmanager
 from typing import Any, TYPE_CHECKING
 
@@ -25,7 +24,6 @@ from server.observability.correlation import current_trace_context, sql_attribut
 
 logger = logging.getLogger(__name__)
 _tracer_provider = None
-_langfuse_exporter_attached = False
 _initialized = False
 
 _DEFAULT_FASTAPI_EXCLUDED_URLS = (
@@ -270,7 +268,6 @@ def _standalone_init(service_name: str, service_version: str,
         logger.info("OTel console exporter (no APM): %s", service_name)
 
     trace.set_tracer_provider(_tracer_provider)
-    _attach_langfuse_span_exporter(service_name)
 
     if apm_endpoint and apm_private_key and cfg.otlp_log_export_enabled:
         _init_otlp_log_export(resource, apm_endpoint, apm_private_key)
@@ -316,8 +313,6 @@ def init_otel(service_name: str = cfg.otel_service_name,
     # Core OTel setup: try shared library, fall back to standalone
     if not _try_shared_init(service_name, service_version, apm_endpoint, apm_private_key):
         _standalone_init(service_name, service_version, apm_endpoint, apm_private_key)
-    else:
-        _attach_langfuse_span_exporter(service_name)
 
     # App-specific instrumentation (always runs regardless of init path)
     try:
@@ -392,45 +387,6 @@ def monitor_script(script_name: str, attributes: dict[str, Any] | None = None):
             force_flush = getattr(provider, "force_flush", None)
             if callable(force_flush):
                 force_flush(timeout_millis=5000)
-
-
-def _attach_langfuse_span_exporter(service_name: str) -> None:
-    """Fan out OTel traces to Langfuse when configured.
-
-    OCI APM remains the primary exporter. Langfuse is optional and best-effort;
-    a configuration or export failure must never prevent app startup.
-    """
-    global _langfuse_exporter_attached
-    if _langfuse_exporter_attached:
-        return
-    if not (cfg.langfuse_configured and cfg.langfuse_otel_export_enabled):
-        return
-    try:
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
-
-        provider = trace.get_tracer_provider()
-        add_processor = getattr(provider, "add_span_processor", None)
-        if not callable(add_processor):
-            logger.warning("Langfuse OTLP exporter skipped: active tracer provider cannot add processors")
-            return
-
-        endpoint = _langfuse_otlp_traces_endpoint(cfg.langfuse_host)
-        auth = b64encode(f"{cfg.langfuse_public_key}:{cfg.langfuse_secret_key}".encode("utf-8")).decode("ascii")
-        headers = {
-            "Authorization": f"Basic {auth}",
-            "x-langfuse-ingestion-version": cfg.langfuse_ingestion_version,
-        }
-        exporter = OTLPSpanExporter(
-            endpoint=endpoint,
-            headers=headers,
-            timeout=cfg.langfuse_timeout_seconds,
-        )
-        add_processor(BatchSpanProcessor(exporter))
-        _langfuse_exporter_attached = True
-        logger.info("OTel OTLP exporter -> Langfuse (%s)", service_name)
-    except Exception:
-        logger.debug("Langfuse OTLP exporter unavailable", exc_info=True)
 
 
 def _register_sql_span_enrichment(engine) -> None:
