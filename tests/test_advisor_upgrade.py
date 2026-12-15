@@ -129,7 +129,8 @@ def test_oci_chat_uses_provider_token_counts_and_citation_sources(monkeypatch):
     assert result["usage"] == {"input_tokens": 24, "output_tokens": 5}
     assert result["model_id"] == "configured-model"
     assert result["citations"] == [{"text": "A catalog fact", "sources": ["Synthetic catalog drone"]}]
-    assert client.chat.call_args.args[0].chat_request.documents[0]["id"] == "catalog-0"
+    user_msg = client.chat.call_args.args[0].chat_request.messages[-1].content[0].text
+    assert "Synthetic catalog drone" in user_msg
 
 
 def test_storefront_and_advisor_expose_checkout_and_grounding_states():
