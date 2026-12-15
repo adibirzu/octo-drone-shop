@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any
 
 import oci
@@ -12,12 +13,16 @@ from server.config import cfg
 
 def _build_signer():
     auth_mode = (cfg.oci_auth_mode or "auto").strip().lower().replace("-", "_")
+    if auth_mode in {"oke_workload_identity", "workload_identity", "oke"}:
+        return {}, oci.auth.signers.get_oke_workload_identity_resource_principal_signer()
     if auth_mode == "instance_principal":
         return {}, oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
     if auth_mode == "resource_principal":
         return {}, oci.auth.signers.get_resource_principals_signer()
     if auth_mode in {"config_file", "config"}:
         return oci.config.from_file(), None
+    if os.getenv("OCI_KUBERNETES_SERVICE_ACCOUNT_CERT_PATH") or os.getenv("OCI_RESOURCE_PRINCIPAL_VERSION") == "2.2":
+        return {}, oci.auth.signers.get_oke_workload_identity_resource_principal_signer()
     try:
         return {}, oci.auth.signers.get_resource_principals_signer()
     except Exception:

@@ -90,3 +90,21 @@ def test_chat_sync_uses_generic_chat_request_for_grok(monkeypatch) -> None:
     user_text = req.kwargs["messages"][1].content[0].text
     assert "Skydio X10 (DRN-001)" in user_text
     assert "Which drone has thermal imaging?" in user_text
+
+
+def test_build_signer_uses_oke_workload_identity_signer(monkeypatch) -> None:
+    sentinel = object()
+    monkeypatch.setattr(genai_service.cfg, "oci_auth_mode", "oke_workload_identity")
+    monkeypatch.setattr(
+        genai_service.oci.auth.signers,
+        "get_oke_workload_identity_resource_principal_signer",
+        lambda: sentinel,
+    )
+    cfg_dict, signer = genai_service._build_signer()
+    assert cfg_dict == {}
+    assert signer is sentinel
+
+    monkeypatch.setattr(genai_service.cfg, "oci_auth_mode", "workload_identity")
+    cfg_dict2, signer2 = genai_service._build_signer()
+    assert cfg_dict2 == {}
+    assert signer2 is sentinel
