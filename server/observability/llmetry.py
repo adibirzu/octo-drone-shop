@@ -10,11 +10,14 @@ OCI Logging, ATP rows, and Langfuse observations.
 from __future__ import annotations
 
 import json
+import logging
 import re
+from contextlib import contextmanager, suppress
 from hashlib import sha256
+from hmac import digest
 from typing import Any
 
-from opentelemetry import trace
+from opentelemetry import context, trace
 from sqlalchemy import text
 
 from server.config import cfg
@@ -26,6 +29,133 @@ from server.observability.logging_sdk import push_log
 _EMAIL_RE = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 _PHONE_RE = re.compile(r"\+?\d[\d\s\-().]{7,}\d")
 _CARD_RE = re.compile(r"\b(?:\d[ -]?){13,19}\b")
+_logger = logging.getLogger(__name__)
+_langfuse: tuple[Any, Any] | None = None
+
+
+def _langfuse_base_url(raw: str) -> str:
+    base = (raw or "").strip().rstrip("/")
+    for suffix in ("/api/public/otel/v1/traces", "/api/public/otel", "/api/public", "/v1/traces"):
+        if base.endswith(suffix):
+            base = base[: -len(suffix)].rstrip("/")
+            break
+    return base
+
+
+def initialize_langfuse() -> None:
+    """Create the batched exporter at startup, outside Advisor requests."""
+    global _langfuse
+    if _langfuse is not None or not (cfg.langfuse_configured and cfg.langfuse_otel_export_enabled):
+        return
+    try:
+        from langfuse import Langfuse, propagate_attributes
+        from opentelemetry.sdk.trace import TracerProvider
+
+        # A dedicated provider keeps HTTP, DB, and checkout spans out of Langfuse.
+        client = Langfuse(
+            base_url=_langfuse_base_url(cfg.langfuse_host),
+            public_key=cfg.langfuse_public_key,
+            secret_key=cfg.langfuse_secret_key,
+            tracing_enabled=True,
+            environment=cfg.langfuse_tracing_environment,
+            release=cfg.app_version,
+            timeout=cfg.langfuse_timeout_seconds,
+            tracer_provider=TracerProvider(shutdown_on_exit=False),
+            additional_headers={"x-langfuse-ingestion-version": cfg.langfuse_ingestion_version},
+        )
+        _langfuse = client, propagate_attributes
+    except Exception as exc:
+        _logger.info("Advisor tracing unavailable (%s)", type(exc).__name__)
+
+
+def flush_langfuse() -> None:
+    """Drain buffered observations on shutdown only."""
+    if _langfuse is not None:
+        with suppress(Exception):
+            _langfuse[0].flush()
+
+
+def _private_reference(kind: str, value: str) -> str:
+    key = cfg.langfuse_secret_key.encode()
+    return digest(key, f"{kind}:{value}".encode(), "sha256").hex()
+
+
+def advisor_content(field: str, value: str) -> dict[str, Any]:
+    return {field: _redact_text(value)} if cfg.llmetry_capture_content else {}
+
+
+def update_langfuse(observation, **fields: Any) -> None:
+    if observation is not None:
+        with suppress(Exception):
+            observation.update(**fields)
+
+
+class AdvisorTrace:
+    def __init__(self, session_id: str, surface: str, user_ref: str):
+        self.metadata = {"feature": "drone_advisor", "surface": surface}
+        trace_id = current_trace_context().get("trace_id")
+        if trace_id:
+            self.metadata["oci_apm_trace_id"] = trace_id
+        self.attributes = {}
+        self.root = None
+        if _langfuse is not None:
+            self.attributes = {
+                "trace_name": "drone-shop-assistant",
+                "session_id": _private_reference("session", session_id),
+                "user_id": _private_reference("user", user_ref) if user_ref else None,
+            }
+
+    @contextmanager
+    def observation(self, name: str, kind: str, **fields: Any):
+        span = None
+        if _langfuse is not None:
+            client, propagate = _langfuse
+            start = client.start_observation if self.root is None else self.root.start_observation
+            extra_meta = fields.pop("metadata", None)
+            merged_meta = self.metadata.copy()
+            if isinstance(extra_meta, dict):
+                merged_meta.update(extra_meta)
+            token = context.attach(context.Context())
+            try:
+                with propagate(**self.attributes):
+                    span = start(name=name, as_type=kind, metadata=merged_meta, **fields)
+            except Exception as exc:
+                _logger.debug("Advisor observation skipped (%s)", type(exc).__name__)
+            finally:
+                context.detach(token)
+        try:
+            yield span
+        except BaseException:
+            update_langfuse(span, level="ERROR", status_message="Advisor step interrupted")
+            raise
+        finally:
+            if span is not None:
+                with suppress(Exception):
+                    span.end()
+
+
+@contextmanager
+def langfuse_turn(session_id: str, surface: str, user_ref: str, message: str):
+    turn = AdvisorTrace(session_id, surface, user_ref)
+    with turn.observation("drone-shop-assistant", "span", **advisor_content("input", message)) as root:
+        turn.root = root
+        yield turn
+
+
+def update_advisor_generation(observation, response: dict[str, Any]) -> None:
+    if observation is None:
+        return
+    usage = {
+        key: value
+        for key, value in zip(("input", "output", "total"), _usage_values(response.get("usage")))
+        if value is not None
+    }
+    update_langfuse(
+        observation,
+        model=response.get("model_id") or cfg.oci_genai_model_id,
+        usage_details=usage or None,
+        **advisor_content("output", response.get("answer", "")),
+    )
 
 
 def _hash_text(value: object) -> str:
@@ -184,7 +314,7 @@ def build_assistant_observation(
         "oci.genai.endpoint_host": cfg.genai_endpoint_host,
         "langfuse.trace.name": "drone-shop-assistant",
         "langfuse.project.name": project_name,
-        "langfuse.environment": _safe_label(cfg.app_env, limit=80),
+        "langfuse.environment": _safe_label(cfg.langfuse_tracing_environment, limit=80),
         "langfuse.release": _safe_label(cfg.app_version, limit=80),
         "langfuse.session.id": session_id,
         "langfuse.observation.type": "generation" if provider_label == "oci_genai" else "span",

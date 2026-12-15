@@ -153,6 +153,27 @@
         line-height: 1.55;
         white-space: pre-wrap;
     }
+    .advisor-form label { display: grid; gap: 5px; font-size: 0.875rem; color: var(--muted); }
+    .advisor-form input, .advisor-form textarea {
+        width: 100%;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--bg-soft);
+        color: var(--ink);
+        padding: 10px 12px;
+        font: inherit;
+    }
+    .advisor-prompts { display: flex; flex-wrap: wrap; gap: 6px; }
+    .advisor-prompts .btn { min-height: 36px; padding: 6px 10px; font-size: 0.8125rem; }
+    .advisor-form .btn { font-family: inherit; letter-spacing: 0; text-transform: none; }
+    .advisor-form :focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+    .advisor-form :disabled { opacity: 0.6; cursor: wait; }
+    .advisor-answer { min-height: 0; overflow-wrap: anywhere; }
+    .advisor-answer[data-state="error"] { color: var(--rose); }
+    .advisor-citations { border-top: 1px solid var(--line); padding-top: 12px; }
+    .advisor-citations ol { padding-left: 1.25rem; }
+    .advisor-citations li { margin: 8px 0; color: var(--muted); overflow-wrap: anywhere; }
+    .advisor-citations li strong { display: block; color: var(--ink); }
     .admin-table-wrap {
         overflow-x: auto;
     }
@@ -373,15 +394,28 @@
         <div class="admin-ops-grid">
             <div class="admin-ops-card">
                 <div class="section-title">
-                    <h3>OCTO Advisor</h3>
-                    <span class="chip" id="adminAssistantProvider">admin gated</span>
+                    <h3>Drone Advisor</h3>
+                    <span class="chip" id="adminAssistantProvider">Ready</span>
                 </div>
-                <form id="adminAssistantForm">
-                    <input type="text" name="product_focus" placeholder="Product focus (optional)" style="padding: 10px; background: rgba(0,0,0,0.3); border: 1px solid var(--line); color: var(--ink); border-radius: 6px;">
-                    <textarea name="message" placeholder="Compare platforms for thermal utility inspection." rows="4" maxlength="1000" required style="padding: 10px; background: rgba(0,0,0,0.3); border: 1px solid var(--line); color: var(--ink); border-radius: 6px;"></textarea>
+                <form id="adminAssistantForm" class="advisor-form">
+                    <label>Question
+                        <textarea name="message" placeholder="Ask about drone specs, stock, or mission fit" rows="3" maxlength="1000" required></textarea>
+                    </label>
+                    <div class="advisor-prompts" role="group" aria-label="Suggested questions">
+                        <button class="btn btn-outline" type="button" data-advisor-prompt="Which drones have thermal sensors for utility inspection?">Thermal inspection</button>
+                        <button class="btn btn-outline" type="button" data-advisor-prompt="Compare flight endurance for mapping drones.">Mapping endurance</button>
+                        <button class="btn btn-outline" type="button" data-advisor-prompt="Which drone batteries are in stock?">Battery stock</button>
+                    </div>
+                    <label>Product or category (optional)
+                        <input type="text" name="product_focus" placeholder="For example, batteries" maxlength="120">
+                    </label>
                     <button type="submit" class="btn">Ask Advisor</button>
                 </form>
-                <div class="admin-output" id="adminAssistantOutput">Advisor output will appear here.</div>
+                <div class="admin-output advisor-answer" id="adminAssistantOutput" role="status">Ask a question or choose an example above.</div>
+                <section class="advisor-citations" id="adminAssistantCitations" hidden>
+                    <h4>Catalog citations</h4>
+                    <ol></ol>
+                </section>
             </div>
             <div class="admin-ops-card">
                 <div class="section-title">
@@ -1131,37 +1165,90 @@ async function submitAdminSelectAi(event) {
     }
 }
 
+let advisorSessionId = '';
+
+function renderAdvisorCitations(citations) {
+    const section = document.getElementById('adminAssistantCitations');
+    const list = section.querySelector('ol');
+    list.replaceChildren();
+    for (const citation of citations || []) {
+        if (!citation.text) continue;
+        const item = document.createElement('li');
+        if (citation.sources?.length) {
+            const source = document.createElement('strong');
+            source.textContent = citation.sources.join(' · ');
+            item.append(source);
+        }
+        item.append(document.createTextNode(citation.text));
+        list.append(item);
+    }
+    section.hidden = !list.childElementCount;
+}
+
 async function submitAdminAssistant(event) {
     event.preventDefault();
     const output = document.getElementById('adminAssistantOutput');
     const provider = document.getElementById('adminAssistantProvider');
-    const form = new FormData(event.currentTarget);
-    if (output) output.textContent = 'Running advisor...';
+    const formEl = event.currentTarget;
+    const button = formEl.querySelector('[type="submit"]');
+    if (button.disabled) return;
+    const form = new FormData(formEl);
+    button.disabled = true;
+    button.textContent = 'Asking…';
+    provider.textContent = 'Working';
+    output.dataset.state = 'loading';
+    output.textContent = 'Checking the catalog…';
+    renderAdvisorCitations([]);
     try {
         const response = await fetch('/api/admin/assistant/query', {
             method: 'POST',
             headers: {'Content-Type': 'application/json', ...authHeaders(true)},
             body: JSON.stringify({
                 message: String(form.get('message') || ''),
-                product_focus: String(form.get('product_focus') || '')
+                product_focus: String(form.get('product_focus') || ''),
+                session_id: advisorSessionId
             })
         });
         const data = await response.json();
         if (!response.ok) {
-            if (output) output.textContent = data.detail || data.error || 'Advisor request failed.';
+            output.dataset.state = 'error';
+            provider.textContent = 'Unavailable';
+            output.textContent = [401, 403].includes(response.status)
+                ? 'Sign in as an admin to use Drone Advisor.'
+                : 'The Advisor could not answer. Check your question and try again.';
             return;
         }
-        if (provider) provider.textContent = data.provider || 'completed';
-        if (output) output.textContent = data.answer || 'No advisor response returned.';
-    } catch (error) {
-        if (output) output.textContent = `Advisor request failed: ${error.message}`;
+        advisorSessionId = data.session_id || advisorSessionId;
+        provider.textContent = ({
+            oci_genai: 'OCI GenAI',
+            local_grounded_fallback: 'Catalog answer',
+            guardrail_scope_filter: 'Scope limit',
+        })[data.provider] || 'Complete';
+        output.dataset.state = 'complete';
+        output.textContent = data.answer || 'No answer came back. Try a more specific catalog question.';
+        renderAdvisorCitations(data.citations);
+    } catch (_) {
+        output.dataset.state = 'error';
+        provider.textContent = 'Unavailable';
+        output.textContent = 'The Advisor could not connect. Try again.';
+    } finally {
+        button.disabled = false;
+        button.textContent = 'Ask Advisor';
     }
 }
 
 function bindAdminAiOps() {
     const assistantForm = document.getElementById('adminAssistantForm');
     const selectAiForm = document.getElementById('adminSelectAiForm');
-    if (assistantForm) assistantForm.onsubmit = submitAdminAssistant;
+    if (assistantForm) {
+        assistantForm.onsubmit = submitAdminAssistant;
+        assistantForm.querySelectorAll('[data-advisor-prompt]').forEach(button => {
+            button.onclick = () => {
+                assistantForm.elements.message.value = button.dataset.advisorPrompt;
+                assistantForm.elements.message.focus();
+            };
+        });
+    }
     if (selectAiForm) selectAiForm.onsubmit = submitAdminSelectAi;
     document.querySelectorAll('.admin-query-runner').forEach((button) => {
         button.onclick = () => runAdminWorkflowQuery(button.dataset.query);

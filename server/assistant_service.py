@@ -15,7 +15,7 @@ from server.active_flags import ACTIVE_FLAG
 from server.config import cfg
 from server.database import AssistantSession, Product, get_db
 from server.genai_service import chat_with_documents, genai_configured
-from server.observability import business_metrics, llmetry
+from server.observability import llmetry
 from server.observability.correlation import apply_span_attributes
 from server.observability.logging_sdk import push_log
 from server.observability.otel_setup import get_tracer
@@ -131,7 +131,11 @@ async def run_assistant_query(
     assistant_outcome = "success"
     tracer = get_tracer()
 
-    with tracer.start_as_current_span(f"{span_prefix}.assistant.query") as span:
+    user_ref = customer_email.casefold() or str((actor or {}).get("sub", ""))
+    with (
+        tracer.start_as_current_span(f"{span_prefix}.assistant.query") as span,
+        llmetry.langfuse_turn(session_id, safe_surface, user_ref, message) as advisor,
+    ):
         apply_span_attributes(span, {
             "assistant.session_id": session_id,
             "assistant.message_length": len(message),
@@ -168,20 +172,28 @@ async def run_assistant_query(
                 except IntegrityError:
                     await db.rollback()
 
-            query = select(
-                Product.id, Product.name, Product.sku, Product.description, Product.price,
-                Product.stock, Product.category, Product.image_url,
-            ).where(Product.is_active == ACTIVE_FLAG)
-            if product_focus:
-                focus = func.lower(f"%{product_focus}%")
-                query = query.where(or_(
-                    func.lower(Product.name).like(focus),
-                    func.lower(Product.category).like(focus),
-                ))
-            products_result = await db.execute(query.order_by(Product.price.desc()).limit(8))
-            products = [enrich_product(dict(row)) for row in products_result.mappings().all()]
-            documents = build_grounding_documents(products)
-            guardrail_allowed, guardrail_reason = assistant_scope_decision(message, products)
+            with advisor.observation("catalog-retrieval", "retriever") as retrieval:
+                query = select(
+                    Product.id, Product.name, Product.sku, Product.description, Product.price,
+                    Product.stock, Product.category, Product.image_url,
+                ).where(Product.is_active == ACTIVE_FLAG)
+                if product_focus:
+                    focus = func.lower(f"%{product_focus}%")
+                    query = query.where(or_(
+                        func.lower(Product.name).like(focus),
+                        func.lower(Product.category).like(focus),
+                    ))
+                products_result = await db.execute(query.order_by(Product.price.desc()).limit(8))
+                products = [enrich_product(dict(row)) for row in products_result.mappings().all()]
+                documents = build_grounding_documents(products)
+                llmetry.update_langfuse(retrieval, output={"documents": len(documents)})
+            with advisor.observation("advisor-scope-check", "guardrail") as guardrail:
+                guardrail_allowed, guardrail_reason = assistant_scope_decision(message, products)
+                advisor.metadata["scope_decision"] = guardrail_reason
+                llmetry.update_langfuse(
+                    guardrail, metadata=advisor.metadata, output={"allowed": guardrail_allowed},
+                )
+                llmetry.update_langfuse(advisor.root, metadata=advisor.metadata)
             apply_span_attributes(span, {
                 "assistant.guardrail.scope": ASSISTANT_SCOPE,
                 "assistant.guardrail.allowed": guardrail_allowed,
@@ -225,7 +237,13 @@ async def run_assistant_query(
                         "llm.system": "oci_genai",
                         "llm.model": cfg.oci_genai_model_id,
                     })
-                    response_payload = await chat_with_documents(message, documents)
+                    with advisor.observation(
+                        "oci-genai-catalog-answer", "generation",
+                        model=cfg.oci_genai_model_id,
+                        **llmetry.advisor_content("input", message),
+                    ) as generation:
+                        response_payload = await chat_with_documents(message, documents)
+                        llmetry.update_advisor_generation(generation, response_payload)
                     llmetry.record_assistant_observation(
                         span=genai_span,
                         emit_log=False,
@@ -322,6 +340,11 @@ async def run_assistant_query(
             )
             await llmetry.persist_assistant_observation(db, llmetry_event)
 
+        llmetry.update_langfuse(
+            advisor.root,
+            metadata={**advisor.metadata, "outcome": assistant_outcome, "provider": response_payload["provider"]},
+            **llmetry.advisor_content("output", response_payload["answer"]),
+        )
         span.set_attribute("assistant.provider", response_payload["provider"])
         span.set_attribute("assistant.genai_used", response_payload["provider"] == "oci_genai")
         span.set_attribute("assistant.documents_grounded", len(documents))
@@ -356,4 +379,5 @@ async def run_assistant_query(
             "model_id": response_payload["model_id"],
             "usage": response_payload.get("usage", {}),
             "documents_used": len(documents),
+            "citations": response_payload.get("citations", []),
         }
