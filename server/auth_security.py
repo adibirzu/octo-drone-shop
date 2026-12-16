@@ -138,39 +138,59 @@ def register_login_attempt(source_ip: str, success: bool) -> None:
     attempts.append(time.time())
 
 
+def extract_token_candidates(request: Request) -> list[str]:
+    """Return non-empty candidate tokens from Authorization header and session cookie."""
+    candidates: list[str] = []
+    auth_header = request.headers.get("Authorization", "").strip()
+    if auth_header.startswith("Bearer "):
+        header_token = auth_header.replace("Bearer ", "", 1).strip()
+        if header_token:
+            candidates.append(header_token)
+
+    cookie_token = request.cookies.get(SESSION_COOKIE_NAME, "").strip()
+    if cookie_token and cookie_token not in candidates:
+        candidates.append(cookie_token)
+    return candidates
+
+
 def _extract_token(request: Request) -> str | None:
     """Extract a bearer token from either the Authorization header or the
     ``octo_session`` httpOnly cookie (set by the SSO callback).
 
     Returns ``None`` if neither source contains a token.
     """
-    auth_header = request.headers.get("Authorization", "").strip()
-    if auth_header.startswith("Bearer "):
-        return auth_header.replace("Bearer ", "", 1).strip() or None
-
-    cookie_token = request.cookies.get(SESSION_COOKIE_NAME, "").strip()
-    return cookie_token or None
+    candidates = extract_token_candidates(request)
+    return candidates[0] if candidates else None
 
 
 def get_bearer_token(request: Request) -> str:
-    token = _extract_token(request)
-    if not token:
+    candidates = extract_token_candidates(request)
+    if not candidates:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required",
         )
-    return token
+    for token in candidates:
+        if verify_token(token) is not None:
+            return token
+    return candidates[0]
 
 
 def require_authenticated_user(request: Request) -> dict[str, Any]:
-    token = get_bearer_token(request)
-    payload = verify_token(token)
-    if payload is None:
+    candidates = extract_token_candidates(request)
+    if not candidates:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
+            detail="Authentication required",
         )
-    return payload
+    for token in candidates:
+        payload = verify_token(token)
+        if payload is not None:
+            return payload
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Invalid or expired token",
+    )
 
 
 def require_authenticated_or_internal_service(request: Request) -> dict[str, Any]:

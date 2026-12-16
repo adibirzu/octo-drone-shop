@@ -219,5 +219,17 @@ document.getElementById('clearTokenBtn').addEventListener('click', () => {
     localStorage.removeItem('octo-auth-user');
     setMessage('Stored token cleared.');
 });
+
+['ssoLoginBtn', 'googleLoginBtn'].forEach((id) => {
+    document.getElementById(id)?.addEventListener('click', () => {
+        localStorage.removeItem('octo-auth-token');
+        localStorage.removeItem('octo-auth-user');
+    });
+});
+
+document.querySelector('a[href="/api/auth/sso/logout"]')?.addEventListener('click', () => {
+    localStorage.removeItem('octo-auth-token');
+    localStorage.removeItem('octo-auth-user');
+});
 </script>
 {% endblock %}

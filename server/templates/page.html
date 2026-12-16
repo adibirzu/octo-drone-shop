@@ -866,6 +866,11 @@ function escapeHtml(value) {
     }[char]));
 }
 
+function clearStoredAuth() {
+    localStorage.removeItem('octo-auth-token');
+    localStorage.removeItem('octo-auth-user');
+}
+
 function authHeaders(required) {
     const token = localStorage.getItem('octo-auth-token');
     if (!required || !token) {
@@ -874,8 +879,34 @@ function authHeaders(required) {
     return { Authorization: `Bearer ${token}` };
 }
 
+async function withAuthRetry(requestFn, required = true) {
+    let response = await requestFn();
+    if (response.status === 401 && required && localStorage.getItem('octo-auth-token')) {
+        clearStoredAuth();
+        response = await requestFn();
+    }
+    return response;
+}
+
+async function authFetch(url, options = {}, required = true) {
+    const credentials = options.credentials || 'same-origin';
+    const send = () => {
+        const headers = { ...(options.headers || {}), ...authHeaders(required) };
+        if (!localStorage.getItem('octo-auth-token')) {
+            delete headers.Authorization;
+            delete headers.authorization;
+        }
+        return fetch(url, {
+            ...options,
+            credentials,
+            headers,
+        });
+    };
+    return withAuthRetry(send, required);
+}
+
 async function fetchJson(endpoint, required = false) {
-    const response = await fetch(endpoint, { headers: authHeaders(required) });
+    const response = await authFetch(endpoint, {}, required);
     if (response.status === 401 || response.status === 403) {
         const error = new Error('Authentication required');
         error.code = response.status;
@@ -1018,11 +1049,11 @@ async function submitAdminForm({ form, idField, baseUrl, entityKey, successLabel
 
     const targetUrl = recordId ? `${baseUrl}/${recordId}` : baseUrl;
     const method = recordId ? 'PUT' : 'POST';
-    const response = await fetch(targetUrl, {
+    const response = await authFetch(targetUrl, {
         method,
-        headers: { 'Content-Type': 'application/json', ...authHeaders(true) },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
-    });
+    }, true);
     const body = await response.json();
     if (!response.ok) {
         throw new Error(body.detail || body.error || `Failed to save ${successLabel.toLowerCase()}`);
@@ -1039,9 +1070,8 @@ async function adminWorkflowFetch(path, options = {}) {
     const headers = {
         ...(options.body ? {'Content-Type': 'application/json'} : {}),
         ...(options.headers || {}),
-        ...authHeaders(true)
     };
-    return fetch(`/api/workflow-gateway${path}`, {...options, headers});
+    return authFetch(`/api/workflow-gateway${path}`, {...options, headers}, true);
 }
 
 function renderAdminComponentSnapshots(items = []) {
@@ -1200,15 +1230,16 @@ async function submitAdminAssistant(event) {
     output.textContent = 'Checking the catalog…';
     renderAdvisorCitations([]);
     try {
-        const response = await fetch('/api/admin/assistant/query', {
+        const response = await withAuthRetry(() => fetch('/api/admin/assistant/query', {
             method: 'POST',
+            credentials: 'same-origin',
             headers: {'Content-Type': 'application/json', ...authHeaders(true)},
             body: JSON.stringify({
                 message: String(form.get('message') || ''),
                 product_focus: String(form.get('product_focus') || ''),
                 session_id: advisorSessionId
             })
-        });
+        }), true);
         const data = await response.json();
         if (!response.ok) {
             output.dataset.state = 'error';
@@ -1481,16 +1512,28 @@ async function loadModule() {
     renderTable(config.table(data));
     renderDetails(config.details(data));
     
-    const token = localStorage.getItem('octo-auth-token');
     const authBtn = document.getElementById('authActionBtn');
-    if (token && authBtn) {
-        authBtn.textContent = 'Sign Out';
-        authBtn.href = '#';
-        authBtn.onclick = (e) => {
-            e.preventDefault();
-            localStorage.removeItem('octo-auth-token');
-            window.location.reload();
-        };
+    if (authBtn) {
+        let isSignedIn = Boolean(localStorage.getItem('octo-auth-token'));
+        try {
+            const profileRes = await withAuthRetry(() => fetch('/api/auth/profile', {
+                credentials: 'same-origin',
+                headers: authHeaders(true),
+            }), true);
+            isSignedIn = profileRes.ok || Boolean(localStorage.getItem('octo-auth-token'));
+        } catch (_) { /* ignore network errors */ }
+        if (isSignedIn) {
+            authBtn.textContent = 'Sign Out';
+            authBtn.href = '#';
+            authBtn.onclick = async (e) => {
+                e.preventDefault();
+                clearStoredAuth();
+                try {
+                    await fetch('/api/auth/sso/logout', { credentials: 'same-origin', redirect: 'manual' });
+                } catch (_) { /* ignore */ }
+                window.location.reload();
+            };
+        }
     }
 
     if (MODULE === 'admin' && data.primary && data.primary.length) {
@@ -1504,7 +1547,7 @@ async function loadModule() {
                 const f = new FormData(e.target);
                 try {
                     const p = Object.fromEntries(f.entries());
-                    const res = await fetch('/api/admin/users', { method: 'POST', headers: {'Content-Type': 'application/json', ...authHeaders(true)}, body: JSON.stringify(p)});
+                    const res = await authFetch('/api/admin/users', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(p)}, true);
                     const j = await res.json();
                     document.getElementById('adminStatusMsg').textContent = j.message || ('Error: ' + j.detail);
                     e.target.reset();
