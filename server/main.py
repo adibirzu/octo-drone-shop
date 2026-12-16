@@ -11,9 +11,10 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from server.config import cfg
-from server.database import engine, get_db, init_tables, seed_data, sync_engine
+from server.database import catalog_schema_ready, engine, get_db, init_tables, seed_data, sync_engine
 from server.observability import llmetry
 from server.observability.otel_setup import init_otel, get_tracer, instrument_fastapi_app
 from server.observability.logging_sdk import push_log
@@ -224,24 +225,36 @@ async def favicon():
     return RedirectResponse(url="/static/img/octo-logo.png", status_code=307)
 
 
+@app.exception_handler(SQLAlchemyError)
+async def database_error_handler(request: Request, exc: SQLAlchemyError):
+    logger.warning("Database request failed")
+    return JSONResponse(status_code=503, content={"detail": {
+        "code": "database_unavailable", "message": "Database is unavailable"
+    }})
+
+
 @app.get("/ready")
 async def ready():
     tracer = get_tracer()
     with tracer.start_as_current_span("health.readiness") as span:
         db_ok = False
+        schema_ready = False
         _db_start = __import__("time").monotonic()
         try:
             async with get_db() as db:
                 await db.execute(select(1))
                 db_ok = True
+                await catalog_schema_ready(db)
+                schema_ready = True
         except Exception:
             span.set_attribute("health.db_error", "database unavailable")
         from server.observability.oci_monitoring import set_db_latency
         set_db_latency(round((__import__("time").monotonic() - _db_start) * 1000, 2))
 
         payload = {
-            "ready": db_ok,
-            "status": "ok" if db_ok else "unavailable",
+            "ready": db_ok and schema_ready,
+            "schema_ready": schema_ready,
+            "status": "ok" if db_ok and schema_ready else "unavailable",
             "database": "connected" if db_ok else "disconnected",
             "build": build_identity(),
             "apm_configured": cfg.apm_configured,
@@ -256,7 +269,7 @@ async def ready():
             "llmetry_store_enabled": cfg.llmetry_store_enabled,
             "langfuse_configured": cfg.langfuse_configured,
         }
-        return JSONResponse(status_code=200 if db_ok else 503, content=payload)
+        return JSONResponse(status_code=200 if db_ok and schema_ready else 503, content=payload)
 
 
 @app.get("/api/modules")

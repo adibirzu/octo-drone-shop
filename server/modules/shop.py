@@ -6,7 +6,7 @@ import uuid
 from hashlib import sha256
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from opentelemetry import trace
 from sqlalchemy import func, select, text
 
@@ -18,7 +18,7 @@ from server.assistant_service import (
 )
 from server.auth_security import extract_token_candidates, require_admin_or_internal_service, require_authenticated_user
 from server.config import cfg
-from server.database import Order, Product, get_db
+from server.database import Order, Product, get_db, require_catalog_schema
 from server.modules.attack_simulation import build_attack_story, run_attack_simulation
 from server.modules.integrations import sync_customers_from_crm, sync_order_to_crm
 from server.modules.java_app_server import JavaAppServerClient
@@ -119,7 +119,7 @@ async def featured_products():
         return {"products": products}
 
 
-@router.get("/storefront")
+@router.get("/storefront", dependencies=[Depends(require_catalog_schema)])
 async def storefront():
     """Full storefront payload sourced from ATP."""
     tracer = get_tracer()
@@ -771,7 +771,7 @@ async def get_wallet(username: str = ""):
         }
 
 
-@router.get("/locations")
+@router.get("/locations", dependencies=[Depends(require_catalog_schema)])
 async def dealer_shops():
     """Fetch authorized dealer locations."""
     tracer = get_tracer()

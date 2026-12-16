@@ -149,6 +149,8 @@ def shop_journey(monkeypatch, request):
     app = runpy.run_path(str(ROOT / "server/main.py"))["app"]
 
     database.Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE shops (id INTEGER PRIMARY KEY)")
     with Session(engine) as db:
         db.add(
             database.Product(id=1, name="Demo product", sku="DEMO-1", price=80, stock=2)
