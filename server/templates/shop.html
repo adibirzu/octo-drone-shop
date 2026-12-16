@@ -924,6 +924,9 @@ const state = {
     journeyStartedAt: Number(localStorage.getItem('octo-shop-journey-started-at') || 0),
     checkoutInFlight: false,
     checkoutIdempotencyKey: '',
+    authUser: null,
+    sessionAuthenticated: false,
+    authGeneration: 0,
 };
 
 function randomHex(length) {
@@ -1006,12 +1009,29 @@ function currentAuthToken() {
 }
 
 function currentAuthUser() {
+    if (state.authUser) return state.authUser;
+    if (!currentAuthToken() && !state.sessionAuthenticated) return null;
     try {
         const raw = localStorage.getItem('octo-auth-user') || '';
         return raw ? JSON.parse(raw) : null;
     } catch (_) {
         return null;
     }
+}
+
+function clearStoredAuth() {
+    state.authGeneration += 1;
+    localStorage.removeItem('octo-auth-token');
+    localStorage.removeItem('octo-auth-user');
+    state.authUser = null;
+    state.sessionAuthenticated = false;
+}
+
+function stripAuthorizationHeader(headers = {}) {
+    const cleaned = {...headers};
+    delete cleaned.Authorization;
+    delete cleaned.authorization;
+    return cleaned;
 }
 
 function safeHeaderValue(value, limit = 120) {
@@ -1041,17 +1061,83 @@ function jsonApiHeaders(telemetry = {}) {
     return browserTraceHeaders({'Content-Type': 'application/json'}, telemetry);
 }
 
+async function probeCookieSession() {
+    const gen = state.authGeneration;
+    try {
+        const probeRes = await _fetch('/api/auth/profile', {
+            credentials: 'same-origin',
+            headers: browserTraceHeaders(stripAuthorizationHeader(), {
+                userAction: 'shop.auth.profile',
+                step: 'auth',
+            }),
+        });
+        if (!probeRes.ok) return false;
+        const user = await probeRes.json();
+        if (gen !== state.authGeneration) return false;
+        state.authUser = user;
+        state.sessionAuthenticated = true;
+        localStorage.setItem('octo-auth-user', JSON.stringify(user));
+        renderBuyerPanel();
+        applyBuyerDefaults();
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
+
 async function apiFetch(path, options = {}, telemetry = {}) {
-    return _fetch(path, {
-        ...options,
-        headers: browserTraceHeaders(options.headers || {}, telemetry),
+    const credentials = options.credentials || 'same-origin';
+    const allowGuestRetry = Boolean(options.allowGuestRetry);
+    const fetchOptions = {...options};
+    delete fetchOptions.allowGuestRetry;
+    const hadStoredToken = Boolean(currentAuthToken());
+    let res = await _fetch(path, {
+        ...fetchOptions,
+        credentials,
+        headers: browserTraceHeaders(fetchOptions.headers || {}, telemetry),
     });
+    if (res.status === 401 && hadStoredToken) {
+        clearStoredAuth();
+        if (typeof renderBuyerPanel === 'function') renderBuyerPanel();
+        const hasCookieSession = await probeCookieSession();
+        if (hasCookieSession || allowGuestRetry) {
+            res = await _fetch(path, {
+                ...fetchOptions,
+                credentials,
+                headers: browserTraceHeaders(stripAuthorizationHeader(fetchOptions.headers || {}), telemetry),
+            });
+        }
+    }
+    return res;
+}
+
+async function syncBuyerSession() {
+    const gen = state.authGeneration;
+    const res = await apiFetch('/api/auth/profile', {}, {
+        userAction: 'shop.auth.profile',
+        step: 'auth',
+    });
+    if (gen !== state.authGeneration) return;
+    if (res.ok) {
+        const user = await res.json();
+        if (gen !== state.authGeneration) return;
+        state.authUser = user;
+        state.sessionAuthenticated = true;
+        localStorage.setItem('octo-auth-user', JSON.stringify(user));
+        renderBuyerPanel();
+        applyBuyerDefaults();
+        return;
+    }
+    if (res.status === 401) {
+        clearStoredAuth();
+        renderBuyerPanel();
+    }
 }
 
 function renderBuyerPanel() {
     const user = currentAuthUser();
     const token = currentAuthToken();
-    const signedIn = Boolean(token && user);
+    const signedIn = Boolean(user && (token || state.sessionAuthenticated));
     const chip = document.getElementById('buyerAuthChip');
     const identity = document.getElementById('buyerIdentityText');
     const signOut = document.getElementById('buyerSignOutBtn');
@@ -1072,9 +1158,11 @@ function applyBuyerDefaults() {
     if (!formEl.elements.company.value) formEl.elements.company.value = user.company || 'OCTO Demo';
 }
 
-function signOutBuyer() {
-    localStorage.removeItem('octo-auth-token');
-    localStorage.removeItem('octo-auth-user');
+async function signOutBuyer() {
+    clearStoredAuth();
+    try {
+        await _fetch('/api/auth/sso/logout', {credentials: 'same-origin', redirect: 'manual'});
+    } catch (_) { /* ignore */ }
     renderBuyerPanel();
     document.getElementById('checkoutStatus').textContent = 'Signed out. New orders will be placed as guest checkout.';
 }
@@ -1228,7 +1316,7 @@ function applyFilters() {
 
 /* ── Storefront load ─────────────────────────────────────────── */
 async function loadStorefront() {
-    const res = await apiFetch('/api/shop/storefront', {}, {
+    const res = await apiFetch('/api/shop/storefront', {allowGuestRetry: true}, {
         userAction: 'shop.catalog.load',
         step: 'catalog',
     });
@@ -1246,7 +1334,7 @@ async function loadStorefront() {
 
 /* ── Cart ────────────────────────────────────────────────────── */
 async function loadCart(usePurchaseJourney = false) {
-    const res = await apiFetch(`/api/cart?session_id=${encodeURIComponent(state.sessionId)}`, {}, {
+    const res = await apiFetch(`/api/cart?session_id=${encodeURIComponent(state.sessionId)}`, {allowGuestRetry: true}, {
         userAction: 'shop.cart.load',
         step: 'cart',
         purchaseJourney: usePurchaseJourney,
@@ -1293,6 +1381,7 @@ async function addToCart(productId) {
     try {
         const res = await apiFetch('/api/cart/add', {
             method: 'POST',
+            allowGuestRetry: true,
             headers: jsonApiHeaders({userAction: 'shop.cart.add', step: 'cart', purchaseJourney: true}),
             body: JSON.stringify({session_id: state.sessionId, product_id: productId, quantity: 1}),
         }, {
@@ -1317,7 +1406,7 @@ async function addToCart(productId) {
 
 async function removeCartItem(itemId) {
     try {
-        const response = await apiFetch(`/api/cart/${itemId}`, {method: 'DELETE'}, {
+        const response = await apiFetch(`/api/cart/${itemId}`, {method: 'DELETE', allowGuestRetry: true}, {
             userAction: 'shop.cart.remove',
             step: 'cart',
             purchaseJourney: true,
@@ -1602,7 +1691,9 @@ async function submitCheckout(e) {
             result = {};
         }
         if (!res.ok || result.error) {
-            const errorMessage = checkoutErrorMessage(result, res.status);
+            const errorMessage = res.status === 401
+                ? 'Your session expired and was cleared. Sign in again or click Place Order to continue as guest.'
+                : checkoutErrorMessage(result, res.status);
             rumEvent('shop.checkout_error', {error: errorMessage, http_status_code: res.status, cart_items: state.cart.length});
             status.dataset.state = 'error';
             status.textContent = errorMessage;
@@ -1664,7 +1755,7 @@ async function submitCheckout(e) {
 /* ── Dealers ─────────────────────────────────────────────────── */
 async function loadShops() {
     try {
-        const res = await apiFetch('/api/shop/locations', {}, {
+        const res = await apiFetch('/api/shop/locations', {allowGuestRetry: true}, {
             userAction: 'shop.locations.load',
             step: 'locations',
         });
@@ -1690,6 +1781,7 @@ async function loadShops() {
 async function trackPageView() {
     await apiFetch('/api/analytics/track', {
         method: 'POST',
+        allowGuestRetry: true,
         headers: jsonApiHeaders({userAction: 'shop.analytics.page_view', step: 'page_view'}),
         body: JSON.stringify({
             page: window.location.pathname,
@@ -1775,10 +1867,10 @@ document.addEventListener('keydown', (event) => {
     const _bootStart = Date.now();
     try {
         renderBuyerPanel();
-        applyBuyerDefaults();
         updatePaymentPanels();
         updateCardPreview();
         await Promise.all([
+            syncBuyerSession().catch(() => {}),
             loadStorefront(),
             refreshCart(),
             loadShops(),

@@ -16,7 +16,7 @@ from server.assistant_service import (
     assistant_scope_decision as _assistant_scope_decision,
     run_assistant_query,
 )
-from server.auth_security import SESSION_COOKIE_NAME, require_admin_or_internal_service, require_authenticated_user
+from server.auth_security import extract_token_candidates, require_admin_or_internal_service, require_authenticated_user
 from server.config import cfg
 from server.database import Order, Product, get_db
 from server.modules.attack_simulation import build_attack_story, run_attack_simulation
@@ -49,8 +49,7 @@ def _trace_id() -> str:
 
 
 def _request_has_auth_token(request: Request) -> bool:
-    auth_header = request.headers.get("Authorization", "").strip()
-    return auth_header.startswith("Bearer ") or bool(request.cookies.get(SESSION_COOKIE_NAME, "").strip())
+    return bool(extract_token_candidates(request))
 
 
 def _payment_required_flag(value: Any) -> bool:
