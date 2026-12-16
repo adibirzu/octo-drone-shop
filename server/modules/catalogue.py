@@ -3,10 +3,10 @@
 import html
 import re
 
-from fastapi import APIRouter, Request, Query
+from fastapi import APIRouter, Depends, Request, Query
 from sqlalchemy import text
 from server.active_flags import active_flag_text
-from server.database import get_db
+from server.database import get_db, require_catalog_schema
 from server.observability.correlation import apply_span_attributes, sql_attributes
 from server.observability.otel_setup import get_tracer
 from server.storefront import enrich_product
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api", tags=["catalogue"])
 _ALLOWED_SORT = {"name", "price", "stock", "category", "created_at", "id"}
 
 
-@router.get("/products")
+@router.get("/products", dependencies=[Depends(require_catalog_schema)])
 async def list_products(request: Request,
                         search: str = "", category: str = "",
                         sort_by: str = "name"):

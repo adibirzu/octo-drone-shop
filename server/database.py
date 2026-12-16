@@ -1,10 +1,14 @@
 """Database engine, session, models, and initialization (PostgreSQL or Oracle ATP)."""
 
+import asyncio
 import logging
+import threading
+import time
 import os
 from contextlib import asynccontextmanager
 
 from sqlalchemy import Column, Integer, String, Float, Text, DateTime, ForeignKey, Identity, UniqueConstraint, create_engine, text, inspect
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker, relationship, declarative_base
 from sqlalchemy.sql import func
@@ -345,7 +349,7 @@ _engine_kwargs = {
 if cfg.use_postgres:
     logger.info("Using PostgreSQL backend: %s", cfg.masked_database_url())
     engine = create_async_engine(cfg.database_url, **_engine_kwargs)
-    sync_engine = create_engine(cfg.sync_database_url)
+    sync_engine = create_engine(cfg.sync_database_url, pool_pre_ping=True)
     detect_postgres_integer_flags(sync_engine)
     detect_postgres_integer_flags(engine.sync_engine)
 else:
@@ -372,7 +376,7 @@ else:
         **_engine_kwargs,
     )
     _sync_url = f"oracle+oracledb://{cfg.oracle_user}:{cfg.oracle_password}@"
-    sync_engine = create_engine(_sync_url, connect_args={"dsn": cfg.oracle_dsn, **_connect_args})
+    sync_engine = create_engine(_sync_url, pool_pre_ping=True, connect_args={"dsn": cfg.oracle_dsn, **_connect_args})
 
 AsyncSessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
@@ -396,6 +400,63 @@ async def get_db():
             await session.rollback()
             raise
 
+
+
+_schema_lock = threading.Lock()
+_schema_retry_after = 0.0
+_schema_recovery_pending = False
+_SCHEMA_RETRY_SECONDS = 5.0
+_REQUIRED_CATALOG_TABLES = frozenset({"products", "orders", "shops"})
+
+
+def ensure_schema_ready():
+    """Repair missing catalog tables once per process; throttle failed bootstraps."""
+    global _schema_retry_after, _schema_recovery_pending
+    with _schema_lock:
+        if sync_engine is None:
+            raise RuntimeError("Database is not configured")
+        if time.monotonic() < _schema_retry_after:
+            raise RuntimeError("Schema bootstrap is temporarily unavailable")
+        try:
+            missing = _REQUIRED_CATALOG_TABLES - set(inspect(sync_engine).get_table_names())
+            if not missing and not _schema_recovery_pending:
+                return
+            _schema_recovery_pending = True
+            init_tables(recovery=True)
+            seed_data()
+            if _REQUIRED_CATALOG_TABLES - set(inspect(sync_engine).get_table_names()):
+                raise RuntimeError("Schema bootstrap incomplete")
+        except Exception:
+            _schema_retry_after = time.monotonic() + _SCHEMA_RETRY_SECONDS
+            raise
+        _schema_retry_after = 0.0
+        _schema_recovery_pending = False
+
+
+async def catalog_schema_ready(db):
+    """Probe required tables through the same connection used by the app."""
+    if _schema_lock.locked() or _schema_recovery_pending:
+        raise RuntimeError("Schema bootstrap incomplete")
+    for table in ("products", "orders", "shops"):
+        await db.execute(text(f"SELECT 1 FROM {table} WHERE 1 = 0"))  # noqa: S608
+
+
+async def require_catalog_schema():
+    try:
+        if _schema_lock.locked() or _schema_recovery_pending:
+            await asyncio.to_thread(ensure_schema_ready)
+        async with get_db() as db:
+            await catalog_schema_ready(db)
+        return
+    except Exception:
+        logger.debug("Catalog schema check failed; attempting recovery")
+    try:
+        await asyncio.to_thread(ensure_schema_ready)
+        async with get_db() as db:
+            await catalog_schema_ready(db)
+    except Exception as exc:
+        logger.warning("Catalog database unavailable during schema check")
+        raise HTTPException(status_code=503, detail={"code": "catalog_unavailable", "message": "Catalog database is unavailable"}) from exc
 
 # ── Models ───────────────────────────────────────────────────────
 
@@ -814,7 +875,7 @@ class ComponentSnapshot(Base):
 
 # ── Database Initialization ──────────────────────────────────────
 
-def init_tables():
+def init_tables(*, recovery=False):
     """Create all tables and seed if needed."""
     if sync_engine is None:
         logger.warning("No sync engine — skipping table creation")
@@ -823,7 +884,7 @@ def init_tables():
         insp = inspect(sync_engine)
         existing_tables = insp.get_table_names()
 
-        if "users" in existing_tables and not cfg.use_postgres:
+        if "users" in existing_tables and not cfg.use_postgres and not recovery:
             # Oracle-specific: check if tables need Identity column fix
             from sqlalchemy.orm import Session
             with Session(sync_engine) as session:
