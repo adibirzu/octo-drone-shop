@@ -95,3 +95,9 @@ def test_platform_counts_only_configured_http_targets(
             assert services[name]["error"] == "no route returned"
         else:
             assert services[name]["reason"] == "optional-not-deployed"
+
+
+def test_default_crm_target_uses_service_port():
+    from server.modules import platform_status
+
+    assert platform_status._DEFAULT_TARGETS["enterprise-crm-portal"].endswith(":80")

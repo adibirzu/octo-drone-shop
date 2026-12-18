@@ -229,6 +229,9 @@ spec:
                   name: octo-integrations
                   key: crm-url
                   optional: true
+            # Optional comma-separated name=url overrides; an empty URL disables a probe.
+            # - name: OCTO_PLATFORM_STATUS_TARGETS
+            #   value: "enterprise-crm-portal=http://crm.example.test:80"
             - name: CRM_PUBLIC_URL
               value: "${CRM_PUBLIC_URL}"
             - name: WORKFLOW_API_BASE_URL
