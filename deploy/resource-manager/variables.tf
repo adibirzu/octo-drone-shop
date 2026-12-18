@@ -52,11 +52,6 @@ variable "admin_allow_cidrs" {
   default = []
 }
 
-variable "la_namespace" {
-  type    = string
-  default = ""
-}
-
 variable "la_log_group_id" {
   type    = string
   default = ""

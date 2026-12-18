@@ -49,11 +49,6 @@ variable "admin_allow_cidrs" {
   description = "CIDRs permitted to reach /api/admin/*. Leave empty to skip the admin guard."
 }
 
-variable "la_namespace" {
-  type        = string
-  description = "OCI Log Analytics namespace."
-}
-
 variable "la_log_group_id" {
   type        = string
   description = "OCI Log Analytics log group OCID receiving app + WAF logs."
