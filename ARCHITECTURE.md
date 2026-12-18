@@ -4,7 +4,9 @@ This document describes the high-level architecture of the OCTO Drone Shop appli
 
 ## High-Level System Architecture
 
-The OCTO Drone Shop is a cloud-native e-commerce portal built using FastAPI with 98 routes, a Go workflow gateway, IDCS OIDC SSO, and a full OCI observability stack. It operates alongside the `enterprise-crm-portal` and shares an Oracle ATP database. All URLs derive from a single `DNS_DOMAIN` variable for tenancy portability.
+Code-backed as of 2026-12-18. The diagram shows possible integrations; arrows do not establish that any service is configured, reachable, or accepted in a deployment. See `server/main.py`, `server/config.py`, and `server/database.py` for runtime behavior.
+
+The OCTO Drone Shop is a FastAPI e-commerce application with a Go workflow gateway and optional integrations. `server/main.py` registers the application routers and static assets. Configuration selects PostgreSQL through `DATABASE_URL` or Oracle ATP; a shared CRM database and the OCI services below describe a deployment option, not a verified current deployment. Integration URLs are independently configurable.
 
 ```mermaid
 flowchart TD
@@ -19,7 +21,7 @@ flowchart TD
 
     %% Applications
     subgraph K8S_Cluster ["OCI OKE Cluster"]
-        DroneShop["<b>OCTO Drone Shop</b><br>FastAPI · 98 routes · 13 modules"]
+        DroneShop["<b>OCTO Drone Shop</b><br>FastAPI · application routers"]
         WorkflowGW["<b>Workflow Gateway</b><br>Go · Select AI · Query Lab"]
         CRM["<b>Enterprise CRM Portal</b><br>FastAPI · Simulation Proxy"]
         OpsPortal["<b>Ops Portal</b><br>Tenancy Config · k6 · Health Matrix"]
@@ -36,7 +38,7 @@ flowchart TD
 
     %% Data Layer
     subgraph DataLayer ["Oracle Cloud Infrastructure"]
-        DB[(Oracle ATP<br>shared instance)]
+        DB[(PostgreSQL or Oracle ATP)]
         DBMgmt["DB Management<br>Performance Hub"]
         OPSI["Operations Insights<br>SQL Warehouse"]
         GenAI["OCI GenAI"]
