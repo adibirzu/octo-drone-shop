@@ -288,9 +288,9 @@ async def _upsert_sso_user(claims: dict[str, Any]) -> dict[str, Any]:
         existing = await db.execute(
             text(
                 "SELECT id, username, email, role, is_active "
-                "FROM users WHERE lower(email) = :email FETCH FIRST 1 ROWS ONLY"
+                "FROM users WHERE username = :username OR lower(email) = :email FETCH FIRST 1 ROWS ONLY"
             ),
-            {"email": email},
+            {"username": username, "email": email},
         )
         row = existing.mappings().first()
         if row:
