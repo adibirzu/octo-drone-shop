@@ -360,7 +360,7 @@ def test_audit_reads_only_clean_package_configs(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("staged", [True, False])
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Seatbelt integration")
+@pytest.mark.skipif(shutil.which("gitleaks") is None, reason="Gitleaks is required")
 def test_added_line_scan_reports_only_locations_and_count(tmp_path, monkeypatch, capsys, staged):
     module = load_gate_module()
     monkeypatch.setattr(module, "ROOT", tmp_path)

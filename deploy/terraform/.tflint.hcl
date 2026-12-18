@@ -3,10 +3,6 @@ plugin "terraform" {
   preset  = "recommended"
 }
 
-plugin "oci" {
-  enabled = false
-}
-
 config {
   call_module_type = "all"
 }
