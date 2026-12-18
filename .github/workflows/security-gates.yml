@@ -42,7 +42,7 @@ jobs:
       - name: Ruff security rules
         run: ruff check --select S server
       - name: Semgrep OWASP
-        run: semgrep ci --config p/owasp-top-ten --config p/python --config p/fastapi --error --quiet
+        run: semgrep scan --config p/owasp-top-ten --config p/python --config p/fastapi --error --quiet
 
   node-audit:
     runs-on: ubuntu-latest
