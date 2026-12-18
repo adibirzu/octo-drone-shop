@@ -24,3 +24,9 @@ An empty value for a named service disables its probe. Optional workshop service
 are disabled by default; the default CRM target uses its documented service port
 80. A probe response indicates reachability, not end-to-end service acceptance.
 Run `python3 -m pytest -q tests/test_platform_status.py` for local checks.
+
+## KB-004: Hosted security gate failures
+
+The 2026-12-16 main workflow used an unsupported Semgrep `ci --error` combination, an obsolete TFLint module option, and ran macOS Seatbelt integration tests on Linux. PR #58 proposes repairs; verify its current status and run the complete gate before treating the repair as accepted.
+
+Use the documented local gate prerequisites in [docs/local-ci-gate.md](docs/local-ci-gate.md). A nested sandbox may reject Seatbelt with `sandbox_apply: Operation not permitted`; that is an unavailable execution environment, not a passing scan.
