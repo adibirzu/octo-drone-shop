@@ -436,9 +436,10 @@ def sso_cookie_client(app_factory, monkeypatch):
 
     monkeypatch.setenv("AUTH_TOKEN_SECRET", uuid4().hex)
     monkeypatch.setattr(sso, "_verify_id_token", verify_id_token)
-    monkeypatch.setattr(sso, "_verify_google_ticket", lambda _: {
+    monkeypatch.setattr(sso, "_verify_google_ticket", AsyncMock(return_value={
         "sub": "provider-subject", "email": "customer@example.test", "name": "Customer",
-    })
+    }))
+    monkeypatch.setattr(sso, "_redeem_google_ticket", AsyncMock(return_value=True))
     monkeypatch.setattr(sso, "_upsert_sso_user", AsyncMock(
         return_value={"id": 1, "username": "local-user", "role": "user"},
     ))
@@ -499,22 +500,24 @@ def test_sso_production_cookies_are_secure_behind_tls_termination(
                 )
             expected = {SESSION_COOKIE_NAME: False, sso._PKCE_COOKIE: True}
         elif route == "google":
-            response = client.get(
-                "/api/auth/sso/callback", params={"google_ticket": "fixture"}, follow_redirects=False,
+            nonce = sso._sign_cookie(f"fixture-nonce:{int(time.time())}")
+            response = client.post(
+                "/api/auth/sso/callback", data={"google_ticket": "fixture"},
+                headers={"cookie": f"{sso._GOOGLE_HANDOFF_COOKIE}={nonce}"}, follow_redirects=False,
             )
-            expected = {SESSION_COOKIE_NAME: False, sso._PKCE_COOKIE: True}
+            expected = {SESSION_COOKIE_NAME: False, sso._PKCE_COOKIE: True, sso._GOOGLE_HANDOFF_COOKIE: True}
         else:
             response = client.get("/api/auth/sso/logout", follow_redirects=False)
             expected = {SESSION_COOKIE_NAME: True, sso._PKCE_COOKIE: True}
 
-    assert response.status_code == 302
+    assert response.status_code == (303 if route == "google" else 302)
     cookies = _response_cookies(response)
     assert set(cookies) == set(expected)
     for name, expired in expected.items():
         cookie = cookies[name]
         assert cookie["secure"], name
         assert cookie["httponly"], name
-        assert cookie["samesite"].lower() == "lax"
+        assert cookie["samesite"].lower() == ("none" if name == sso._GOOGLE_HANDOFF_COOKIE else "lax")
         assert (cookie["max-age"] == "0") == expired
 
 
@@ -572,18 +575,22 @@ def test_sso_pkce_cookie_dev_opt_out_checks_peer_and_forwarding(sso_cookie_clien
 
 @pytest.fixture
 def google_callback(app_factory, monkeypatch):
-    verify_ticket = Mock()
+    verify_ticket = AsyncMock()
     upsert = AsyncMock(return_value={"id": 1, "username": "local-user", "role": "user"})
     issue_token = Mock(return_value="synthetic-session")
     monkeypatch.setattr(sso, "_verify_google_ticket", verify_ticket)
+    monkeypatch.setattr(sso, "_redeem_google_ticket", AsyncMock(return_value=True))
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", uuid4().hex)
     monkeypatch.setattr(sso, "_upsert_sso_user", upsert)
     monkeypatch.setattr(sso, "issue_token", issue_token)
-    with TestClient(app_factory(sso.router), raise_server_exceptions=False) as client:
+    with TestClient(app_factory(sso.router), base_url="https://shop.example.test", raise_server_exceptions=False) as client:
         def callback(payload):
             verify_ticket.return_value = payload
-            return client.get(
+            state = sso._sign_cookie(f"fixture-nonce:{int(time.time())}")
+            client.cookies.set(sso._GOOGLE_HANDOFF_COOKIE, state)
+            return client.post(
                 "/api/auth/sso/callback",
-                params={"google_ticket": "test-provider-ticket"},
+                data={"google_ticket": "test-provider-ticket"},
                 follow_redirects=False,
             )
 
@@ -637,7 +644,7 @@ def test_google_callback_accepts_well_formed_ticket(google_callback):
 
     response = callback({"email": email.upper(), "sub": subject, "name": name})
 
-    assert response.status_code == 302
+    assert response.status_code == 303
     assert response.headers["location"] == "/"
     assert response.cookies[SESSION_COOKIE_NAME] == "synthetic-session"
     upsert.assert_awaited_once_with({

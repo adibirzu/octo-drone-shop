@@ -51,15 +51,15 @@ from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import httpx
 import jwt
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Form, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
-from sqlalchemy import bindparam, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import bindparam, delete, insert, text
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from server.active_flags import ActiveFlag
 from server.auth_security import SESSION_COOKIE_NAME, _secret_bytes, issue_token
 from server.config import cfg
-from server.database import get_db
+from server.database import GoogleHandoffRedemption, get_db
 from server.observability.logging_sdk import push_log
 from server.observability.otel_setup import get_tracer
 from server.observability.security_spans import security_span
@@ -68,6 +68,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/auth/sso", tags=["sso"])
 
 _PKCE_COOKIE = "octo_sso_pkce"
+_GOOGLE_HANDOFF_COOKIE = "__Host-octo_shop_google_nonce"
+_GOOGLE_HANDOFF_COOKIE_OPTIONS = {"secure": True, "httponly": True, "samesite": "none", "path": "/"}
+_GOOGLE_HANDOFF_NONCE = re.compile(r"[A-Za-z0-9_-]{43}")
+_GOOGLE_HANDOFF_CALLBACK = "/api/auth/sso/callback"
+_GOOGLE_HANDOFF_TTL_SECONDS = 120
+_GOOGLE_JWKS_TTL_SECONDS = 60
+_HTTPS_ORIGIN = re.compile(r"https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?(?::[0-9]{1,5})?")
 _PKCE_TTL_SECONDS = 600  # 10 minutes — IDCS authorize → callback round-trip
 _JWKS_CACHE: dict[str, tuple[float, dict]] = {}
 _JWKS_TTL_SECONDS = 3600
@@ -393,55 +400,103 @@ def _resolve_redirect_uri(request: Request, fallback_uri: str) -> str:
     return urlunsplit(("https", host, "/api/auth/sso/callback", "", ""))
 
 
-def _resolve_cp_broker_url(request: Request) -> str:
-    configured = os.getenv("CONTROL_PLANE_URL", "").strip()
+def _shop_google_handoff_urls() -> tuple[str, str] | None:
+    issuer = os.getenv("SHOP_GOOGLE_HANDOFF_ISSUER", "").strip().rstrip("/")
+    callback = os.getenv("SHOP_GOOGLE_HANDOFF_REDIRECT_URI", "").strip()
+    callback_origin = callback.removesuffix(_GOOGLE_HANDOFF_CALLBACK)
+    if (
+        callback_origin == callback or not _HTTPS_ORIGIN.fullmatch(issuer)
+        or not _HTTPS_ORIGIN.fullmatch(callback_origin)
+    ):
+        return None
     try:
-        broker = urlsplit(configured)
-        if (
-            broker.scheme in {"http", "https"}
-            and broker.hostname
-            and broker.username is None
-            and broker.password is None
-            and broker.hostname not in {"localhost", "127.0.0.1"}
-            and broker.path in {"", "/"}
-            and not broker.query
-            and not broker.fragment
-        ):
-            return urlunsplit((broker.scheme, broker.netloc, "", "", ""))
+        # Validate canonical HTTPS authorities and reject out-of-range ports.
+        if urlsplit(issuer).port == 0 or urlsplit(callback).port == 0:
+            return None
     except ValueError:
-        pass
-
-    matched = _sso_request_origin(request)
-    domain = matched[1] if matched else os.getenv("DNS_DOMAIN", "").strip().lower()
-    return urlunsplit(("https", f"cp.{domain}", "", "", "")) if domain else ""
-
-
-def _verify_google_ticket(ticket: str) -> dict | None:
-    if not ticket or "." not in ticket:
         return None
+    return issuer, callback
+
+
+async def _verify_google_ticket(ticket: str, browser_nonce: str) -> dict | None:
+    configured = _shop_google_handoff_urls()
+    if not configured or not ticket or len(ticket) > 4096 or not _GOOGLE_HANDOFF_NONCE.fullmatch(browser_nonce):
+        return None
+    issuer, _ = configured
+    jwks_url = f"{issuer}/api/auth/google/shop/jwks"
     try:
-        import json
-        b64_payload, b64_sig = ticket.split(".", 1)
-        for secret_candidate in (
-            os.environ.get("OCTODEMO_SSO_COOKIE_SECRET"),
-            os.environ.get("SSO_COOKIE_SECRET"),
-            os.environ.get("SESSION_SECRET"),
+        header = jwt.get_unverified_header(ticket)
+        kid = header.get("kid")
+        if (
+            header.get("alg") != "ES256" or header.get("typ") != "shop-google-handoff+jwt"
+            or not isinstance(kid, str) or not 1 <= len(kid) <= 128
+            or {"crit", "jwk", "jku", "x5u"} & header.keys()
         ):
-            if not secret_candidate:
-                continue
-            secret_bytes = secret_candidate.strip().encode("utf-8")
-            expected_sig = hmac.new(secret_bytes, b64_payload.encode("ascii"), hashlib.sha256).digest()
-            expected_b64_sig = base64.urlsafe_b64encode(expected_sig).decode("ascii").rstrip("=")
-            if secrets.compare_digest(b64_sig, expected_b64_sig):
-                padded = b64_payload + "=" * ((4 - len(b64_payload) % 4) % 4)
-                data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-                if isinstance(data, dict):
-                    exp = data.get("exp")
-                    if not exp or time.time() <= float(exp):
-                        return data
+            return None
+
+        now = time.time()
+        cached = _JWKS_CACHE.get(jwks_url)
+        if cached and now - cached[0] < _GOOGLE_JWKS_TTL_SECONDS:
+            document = cached[1]
+        else:
+            async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+                response = await client.get(jwks_url)
+            response.raise_for_status()
+            if len(response.content) > 32768:
+                return None
+            document = response.json()
+            if not isinstance(document, dict) or not isinstance(document.get("keys"), list):
+                return None
+            _JWKS_CACHE[jwks_url] = (now, document)
+
+        matches = [key for key in document["keys"] if isinstance(key, dict) and key.get("kid") == kid]
+        if len(matches) != 1:
+            return None
+        jwk = matches[0]
+        if (
+            jwk.get("kty") != "EC" or jwk.get("crv") != "P-256"
+            or jwk.get("alg") != "ES256" or jwk.get("use") != "sig" or "d" in jwk
+        ):
+            return None
+        key = jwt.PyJWK.from_dict(jwk, algorithm="ES256").key
+        claims = jwt.decode(
+            ticket, key, algorithms=["ES256"], issuer=issuer, audience="octodemo:shop",
+            options={"require": ["iss", "aud", "iat", "exp", "jti", "nonce", "sub"], "strict_aud": True},
+        )
+        jti = claims["jti"]
+        nonce = claims["nonce"]
+        if (
+            type(claims["iat"]) is not int or type(claims["exp"]) is not int
+            or not 0 < claims["exp"] - claims["iat"] <= _GOOGLE_HANDOFF_TTL_SECONDS
+            or not isinstance(jti, str) or not _GOOGLE_HANDOFF_NONCE.fullmatch(jti)
+            or not isinstance(nonce, str) or not _GOOGLE_HANDOFF_NONCE.fullmatch(nonce)
+            or not secrets.compare_digest(nonce, browser_nonce)
+            or claims.get("kind") != "google_login" or claims.get("provider") != "google"
+        ):
+            return None
+        return claims
+    except (httpx.HTTPError, jwt.PyJWTError, ValueError, TypeError, OverflowError):
         return None
-    except Exception:
-        return None
+
+
+async def _redeem_google_ticket(ticket: dict) -> bool:
+    # A database constraint arbitrates requests across app workers and replicas.
+    now = int(time.time())
+    if ticket["exp"] <= now:
+        return False
+    try:
+        async with get_db() as db:
+            await db.execute(delete(GoogleHandoffRedemption).where(GoogleHandoffRedemption.expires_at <= now))
+            await db.execute(insert(GoogleHandoffRedemption).values(
+                jti_digest=hashlib.sha256(ticket["jti"].encode("ascii")).hexdigest(),
+                nonce_digest=hashlib.sha256(ticket["nonce"].encode("ascii")).hexdigest(),
+                expires_at=int(time.time()) + _PKCE_TTL_SECONDS,
+            ))
+    except IntegrityError:
+        return False
+    except SQLAlchemyError:
+        raise HTTPException(503, "Shop Google sign-in is unavailable") from None
+    return True
 
 
 def _google_ticket_claims(ticket_data: dict[str, Any]) -> dict[str, str] | None:
@@ -499,13 +554,24 @@ async def sso_login(
     with tracer.start_as_current_span("auth.sso.login_initiate") as span:
         idp_val = idp or provider or request.query_params.get("idp") or request.query_params.get("provider")
         if idp_val and idp_val.strip().lower() == "google":
-            cp_broker = _resolve_cp_broker_url(request)
-            redirect_uri = _resolve_redirect_uri(request, cfg.idcs_redirect_uri)
-            if not cp_broker or not redirect_uri:
+            configured = _shop_google_handoff_urls()
+            if not configured:
                 raise HTTPException(status_code=503, detail="Google SSO is not configured")
+            issuer, redirect_uri = configured
+            request_host = request.url.netloc.lower().removesuffix(":443")
+            callback_host = urlsplit(redirect_uri).netloc.lower().removesuffix(":443")
+            if request_host != callback_host:
+                raise HTTPException(status_code=400, detail="Use the configured Shop origin for Google sign-in")
             span.set_attribute("auth.method", "google_broker")
-            query = urlencode({"return_to": redirect_uri})
-            return RedirectResponse(f"{cp_broker}/api/auth/google/start?{query}", status_code=303)
+            nonce = secrets.token_urlsafe(32)
+            query = urlencode({"return_to": redirect_uri, "shop_nonce": nonce})
+            response = RedirectResponse(f"{issuer}/api/auth/google/start?{query}", status_code=303)
+            response.headers["Cache-Control"] = "no-store"
+            response.set_cookie(
+                _GOOGLE_HANDOFF_COOKIE, _sign_cookie(f"{nonce}:{int(time.time())}"),
+                max_age=_PKCE_TTL_SECONDS, **_GOOGLE_HANDOFF_COOKIE_OPTIONS,
+            )
+            return response
 
         span.set_attribute("auth.method", "idcs_oidc")
         span.set_attribute("auth.idcs.domain", cfg.idcs_domain_url)
@@ -546,6 +612,41 @@ async def sso_login(
     return redirect
 
 
+@router.post("/callback")
+async def shop_google_callback(request: Request, google_ticket: str = Form("")):
+    failure = RedirectResponse("/login?sso_error=invalid_ticket", status_code=303)
+    failure.headers["Cache-Control"] = "no-store"
+    cookie = request.cookies.get(_GOOGLE_HANDOFF_COOKIE, "")
+    if len(cookie) > 128 or not cookie.isascii():
+        return failure
+    state = _verify_cookie(cookie)
+    if not state:
+        return failure
+    nonce, _, timestamp = state.partition(":")
+    if not timestamp.isascii() or not timestamp.isdecimal() or len(timestamp) > 12:
+        return failure
+    if not 0 <= time.time() - int(timestamp) <= _PKCE_TTL_SECONDS:
+        return failure
+    ticket_data = await _verify_google_ticket(google_ticket, nonce)
+    if ticket_data is None:
+        return failure
+    claims = _google_ticket_claims(ticket_data)
+    if claims is None:
+        raise HTTPException(status_code=400, detail="Invalid Google sign-in ticket")
+    if not await _redeem_google_ticket(ticket_data):
+        return failure
+    user = await _upsert_sso_user(claims)
+    bearer = issue_token(
+        user_id=int(user["id"]), username=str(user["username"]), role=str(user["role"]), auth_method="google_sso",
+    )
+    response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
+    cookie_options = _sso_cookie_options(request)
+    response.delete_cookie(_GOOGLE_HANDOFF_COOKIE, **_GOOGLE_HANDOFF_COOKIE_OPTIONS)
+    response.delete_cookie(_PKCE_COOKIE, path="/", **cookie_options)
+    response.set_cookie(SESSION_COOKIE_NAME, bearer, path="/", **cookie_options)
+    return response
+
+
 @router.get("/callback")
 async def sso_callback(
     request: Request,
@@ -557,30 +658,7 @@ async def sso_callback(
     tracer = get_tracer()
     with tracer.start_as_current_span("auth.sso.callback") as span:
         if google_ticket:
-            ticket_data = _verify_google_ticket(google_ticket)
-            if ticket_data is None:
-                return RedirectResponse(url="/login?sso_error=invalid_ticket", status_code=302)
-            claims = _google_ticket_claims(ticket_data)
-            if claims is None:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Google sign-in ticket")
-            user = await _upsert_sso_user(claims)
-            bearer = issue_token(
-                user_id=int(user["id"]),
-                username=str(user["username"]),
-                role=str(user["role"]),
-                auth_method="google_sso",
-            )
-            cookie_options = _sso_cookie_options(request)
-            redirect = RedirectResponse(url="/", status_code=302)
-            redirect.delete_cookie(_PKCE_COOKIE, path="/", **cookie_options)
-            redirect.set_cookie(
-                SESSION_COOKIE_NAME,
-                bearer,
-                path="/",
-                **cookie_options,
-            )
-            return redirect
-
+            return RedirectResponse("/login?sso_error=invalid_ticket", status_code=302, headers={"Cache-Control": "no-store"})
         if error:
             span.set_attribute("auth.sso.idp_error", error)
             return RedirectResponse(url=f"/login?sso_error={error}", status_code=302)

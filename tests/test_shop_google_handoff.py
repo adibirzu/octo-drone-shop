@@ -46,6 +46,7 @@ def handoff(monkeypatch, app_factory, tmp_path):
             yield Db()
 
     monkeypatch.setattr(sso, "get_db", get_db)
+    monkeypatch.setattr(sso, "_JWKS_CACHE", {})
     upsert = AsyncMock(return_value={"id": 1, "username": "shop-user", "role": "user"})
     monkeypatch.setattr(sso, "_upsert_sso_user", upsert)
 
@@ -94,8 +95,10 @@ def test_shop_consumes_handoff_once_across_clients(handoff, app_factory):
     with TestClient(app_factory(sso.router), base_url=SHOP) as another:
         another.cookies.set("__Host-octo_shop_google_nonce", state)
         replay = another.post(CALLBACK, data={"google_ticket": ticket}, follow_redirects=False)
-    assert replay.headers["location"] == "/login?sso_error=invalid_ticket"
+        renewed = another.post(CALLBACK, data={"google_ticket": _ticket(key, jwk, nonce)}, follow_redirects=False)
+    assert replay.headers["location"] == renewed.headers["location"] == "/login?sso_error=invalid_ticket"
     assert SESSION_COOKIE_NAME not in replay.cookies
+    assert SESSION_COOKIE_NAME not in renewed.cookies
     assert route.called
     upsert.assert_awaited_once()
 
@@ -108,9 +111,8 @@ def test_shop_consumes_handoff_once_across_clients(handoff, app_factory):
 def test_shop_rejects_mismatched_ticket_claims(handoff, changes):
     client, _, _, key, jwk, upsert = handoff
     nonce, _ = _start(client)
-    ticket = _ticket(key, jwk, nonce, **{k: v for k, v in changes.items() if k != "nonce"})
-    if "nonce" in changes:
-        ticket = _ticket(key, jwk, changes["nonce"])
+    claims = dict(changes)
+    ticket = _ticket(key, jwk, claims.pop("nonce", nonce), **claims)
     response = client.post(CALLBACK, data={"google_ticket": ticket}, follow_redirects=False)
     assert response.headers["location"] == "/login?sso_error=invalid_ticket"
     assert SESSION_COOKIE_NAME not in response.cookies
@@ -138,4 +140,26 @@ def test_shop_does_not_follow_jwks_redirects(handoff):
     failure = client.post(CALLBACK, data={"google_ticket": _ticket(key, jwk, nonce)}, follow_redirects=False)
     assert failure.headers["location"] == "/login?sso_error=invalid_ticket"
     assert not other.called
+    upsert.assert_not_awaited()
+
+
+def test_google_start_rejects_an_unregistered_shop_origin(handoff):
+    client, _, route, _, _, upsert = handoff
+    response = client.get("/api/auth/sso/login", params={"provider": "google"},
+                          headers={"Host": "alias.example.test"}, follow_redirects=False)
+    assert response.status_code == 400
+    assert "set-cookie" not in response.headers
+    assert not route.called
+    upsert.assert_not_awaited()
+
+
+def test_shop_rejects_ticket_from_an_untrusted_key(handoff):
+    client, _, route, _, jwk, upsert = handoff
+    nonce, _ = _start(client)
+    other_key = ec.generate_private_key(ec.SECP256R1())
+    ticket = _ticket(other_key, jwk, nonce)
+    failure = client.post(CALLBACK, data={"google_ticket": ticket}, follow_redirects=False)
+    assert failure.headers["location"] == "/login?sso_error=invalid_ticket"
+    assert SESSION_COOKIE_NAME not in failure.cookies
+    assert route.called
     upsert.assert_not_awaited()

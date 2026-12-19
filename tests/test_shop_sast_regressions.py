@@ -38,13 +38,6 @@ def test_sso_callback_uses_listed_shop_origins(sso_domains):
     assert _resolve_redirect_uri(_request("other.secondary.test"), fallback) == fallback
 
 
-def test_google_broker_uses_configured_domain(sso_domains):
-    from server.modules.sso import _resolve_cp_broker_url
-
-    assert _resolve_cp_broker_url(_request("shop.secondary.test")) == "https://cp.secondary.test"
-    assert _resolve_cp_broker_url(_request("shop.outside.test")) == "https://cp.example.test"
-
-
 def test_vm_nginx_rejects_unlisted_hosts_and_forwards_canonical_host():
     path = Path(__file__).resolve().parents[1] / "deploy/vm/nginx/nginx.conf"
     config = path.read_text()

@@ -7,7 +7,7 @@ import time
 import os
 from contextlib import asynccontextmanager
 
-from sqlalchemy import Column, Integer, String, Float, Text, DateTime, ForeignKey, Identity, UniqueConstraint, create_engine, text, inspect
+from sqlalchemy import BigInteger, Column, Integer, String, Float, Text, DateTime, ForeignKey, Identity, UniqueConstraint, create_engine, text, inspect
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker, relationship, declarative_base
@@ -776,6 +776,14 @@ class SecurityEvent(Base):
     details = Column(Text)
     created_at = Column(DateTime, server_default=func.now())
     product = relationship("Product")
+
+
+class GoogleHandoffRedemption(Base):
+    __tablename__ = "google_handoff_redemptions"
+
+    jti_digest = Column(String(64), primary_key=True)
+    nonce_digest = Column(String(64), nullable=False, unique=True)
+    expires_at = Column(BigInteger, nullable=False, index=True)
 
 
 class AssistantSession(Base):
