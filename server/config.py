@@ -63,6 +63,7 @@ class Config:
     port = _env_int("PORT", 8080)
     environment = _env_value("ENVIRONMENT", "production")
     auth_token_secret = _env_secret("AUTH_TOKEN_SECRET", "")
+    session_cookie_secure = _env_value("SESSION_COOKIE_SECURE", "true").strip().lower() != "false"
 
     # ── Database ──
     # PostgreSQL (preferred for non-ATP deployments)
