@@ -106,7 +106,6 @@ The terraform root module exposes `module.la_pipeline_app_logs`. Set the followi
 ```hcl
 app_log_id         = "ocid1.log.oc1..xxx"        # same OCID as OCI_LOG_ID
 app_log_group_id   = "ocid1.loggroup.oc1..xxx"
-la_namespace       = "<log-analytics-namespace>"
 la_log_group_id    = "ocid1.loganalyticsloggroup.oc1..xxx"
 ```
 
