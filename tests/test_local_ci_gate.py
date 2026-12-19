@@ -236,7 +236,6 @@ for path in (tmp.parent / "outside.sock", tmp / ".." / "outside.sock"):
     module.run_commands([["tflint", "--recursive"]], tmp_path / "out")
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Seatbelt integration")
 def test_minimal_allowlist_env_strips_provider_and_db_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -277,7 +276,6 @@ def test_minimal_allowlist_env_strips_provider_and_db_credentials(
     assert str(ROOT) in child_env["PYTHONPATH"].split(os.pathsep)
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Seatbelt integration")
 def test_missing_executable_timeout_and_atomic_private_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -335,7 +333,6 @@ def test_gitignore_excludes_private_gate_and_cache_dirs():
         assert check.returncode == 0, f"Expected {candidate} to be gitignored"
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Seatbelt integration")
 def test_audit_reads_only_clean_package_configs(tmp_path, monkeypatch):
     module = load_gate_module()
     observed = []
@@ -441,7 +438,6 @@ def test_seatbelt_protects_workspace_and_home_credentials(tmp_path, monkeypatch)
     assert direct_dns.returncode == 0, direct_dns.stderr
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Seatbelt integration")
 def test_executor_refuses_existing_public_output_directory(tmp_path, monkeypatch):
     module = load_gate_module()
     public = tmp_path / "public"
