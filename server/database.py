@@ -437,8 +437,9 @@ async def catalog_schema_ready(db):
     """Probe required tables through the same connection used by the app."""
     if _schema_lock.locked() or _schema_recovery_pending:
         raise RuntimeError("Schema bootstrap incomplete")
-    for table in ("products", "orders", "shops"):
-        await db.execute(text(f"SELECT 1 FROM {table} WHERE 1 = 0"))  # noqa: S608
+    await db.execute(text("SELECT 1 FROM products WHERE 1 = 0"))
+    await db.execute(text("SELECT 1 FROM orders WHERE 1 = 0"))
+    await db.execute(text("SELECT 1 FROM shops WHERE 1 = 0"))
 
 
 async def require_catalog_schema():
@@ -911,59 +912,88 @@ def _ensure_missing_columns(engine) -> None:
     if "audit_logs" in table_names:
         audit_cols = {col["name"].lower() for col in insp.get_columns("audit_logs")}
         audit_migrations = {
-            "user_agent": "VARCHAR2(500 CHAR)" if dialect == "oracle" else "VARCHAR(500)",
+            "user_agent": (
+                "ALTER TABLE audit_logs ADD (user_agent VARCHAR2(500 CHAR))"
+                if dialect == "oracle"
+                else "ALTER TABLE audit_logs ADD COLUMN user_agent VARCHAR(500)"
+            ),
         }
-        for col_name, col_type in audit_migrations.items():
+        for col_name, ddl in audit_migrations.items():
             if col_name not in audit_cols:
                 with engine.begin() as conn:
-                    stmt = (
-                        f"ALTER TABLE audit_logs ADD ({col_name} {col_type})"
-                        if dialect == "oracle"
-                        else f"ALTER TABLE audit_logs ADD COLUMN {col_name} {col_type}"
-                    )
-                    conn.execute(text(stmt))
+                    conn.exec_driver_sql(ddl)
                     logger.info("Added missing column audit_logs.%s", col_name)
 
     if "products" in table_names:
         existing = {col["name"] for col in insp.get_columns("products")}
         migrations = {
-            "image_url": "VARCHAR2(500 CHAR)" if dialect == "oracle" else "VARCHAR(500)",
+            "image_url": (
+                "ALTER TABLE products ADD (image_url VARCHAR2(500 CHAR))"
+                if dialect == "oracle"
+                else "ALTER TABLE products ADD COLUMN image_url VARCHAR(500)"
+            ),
         }
         with engine.begin() as conn:
-            for col_name, col_type in migrations.items():
+            for col_name, ddl in migrations.items():
                 if col_name not in existing:
-                    stmt = (
-                        f"ALTER TABLE products ADD ({col_name} {col_type})"
-                        if dialect == "oracle"
-                        else f"ALTER TABLE products ADD COLUMN {col_name} {col_type}"
-                    )
-                    conn.execute(text(stmt))
+                    conn.exec_driver_sql(ddl)
                     logger.info("Added missing column products.%s", col_name)
 
     # Orders table migrations
     if "orders" in insp.get_table_names():
         order_cols = {col["name"].lower() for col in insp.get_columns("orders")}
         order_migrations = {
-            "user_id": "NUMBER" if dialect == "oracle" else "INTEGER",
-            "payment_method": "VARCHAR2(50 CHAR)" if dialect == "oracle" else "VARCHAR(50)",
-            "payment_status": "VARCHAR2(50 CHAR)" if dialect == "oracle" else "VARCHAR(50)",
-            "payment_required": "NUMBER(1) DEFAULT 1" if dialect == "oracle" else "INTEGER DEFAULT 1",
-            "payment_paid_at": "TIMESTAMP",
-            "payment_provider": "VARCHAR2(50 CHAR)" if dialect == "oracle" else "VARCHAR(50)",
-            "payment_provider_reference": "VARCHAR2(128 CHAR)" if dialect == "oracle" else "VARCHAR(128)",
-            "checkout_idempotency_key": "VARCHAR2(128 CHAR)" if dialect == "oracle" else "VARCHAR(128)",
-            "payment_gateway_request_id": "VARCHAR2(128 CHAR)" if dialect == "oracle" else "VARCHAR(128)",
+            "user_id": (
+                "ALTER TABLE orders ADD (user_id NUMBER)"
+                if dialect == "oracle"
+                else "ALTER TABLE orders ADD COLUMN user_id INTEGER"
+            ),
+            "payment_method": (
+                "ALTER TABLE orders ADD (payment_method VARCHAR2(50 CHAR))"
+                if dialect == "oracle"
+                else "ALTER TABLE orders ADD COLUMN payment_method VARCHAR(50)"
+            ),
+            "payment_status": (
+                "ALTER TABLE orders ADD (payment_status VARCHAR2(50 CHAR))"
+                if dialect == "oracle"
+                else "ALTER TABLE orders ADD COLUMN payment_status VARCHAR(50)"
+            ),
+            "payment_required": (
+                "ALTER TABLE orders ADD (payment_required NUMBER(1) DEFAULT 1)"
+                if dialect == "oracle"
+                else "ALTER TABLE orders ADD COLUMN payment_required INTEGER DEFAULT 1"
+            ),
+            "payment_paid_at": (
+                "ALTER TABLE orders ADD (payment_paid_at TIMESTAMP)"
+                if dialect == "oracle"
+                else "ALTER TABLE orders ADD COLUMN payment_paid_at TIMESTAMP"
+            ),
+            "payment_provider": (
+                "ALTER TABLE orders ADD (payment_provider VARCHAR2(50 CHAR))"
+                if dialect == "oracle"
+                else "ALTER TABLE orders ADD COLUMN payment_provider VARCHAR(50)"
+            ),
+            "payment_provider_reference": (
+                "ALTER TABLE orders ADD (payment_provider_reference VARCHAR2(128 CHAR))"
+                if dialect == "oracle"
+                else "ALTER TABLE orders ADD COLUMN payment_provider_reference VARCHAR(128)"
+            ),
+            "checkout_idempotency_key": (
+                "ALTER TABLE orders ADD (checkout_idempotency_key VARCHAR2(128 CHAR))"
+                if dialect == "oracle"
+                else "ALTER TABLE orders ADD COLUMN checkout_idempotency_key VARCHAR(128)"
+            ),
+            "payment_gateway_request_id": (
+                "ALTER TABLE orders ADD (payment_gateway_request_id VARCHAR2(128 CHAR))"
+                if dialect == "oracle"
+                else "ALTER TABLE orders ADD COLUMN payment_gateway_request_id VARCHAR(128)"
+            ),
         }
-        for col_name, col_type in order_migrations.items():
+        for col_name, ddl in order_migrations.items():
             if col_name not in order_cols:
                 try:
                     with engine.begin() as conn:
-                        stmt = (
-                            f"ALTER TABLE orders ADD ({col_name} {col_type})"
-                            if dialect == "oracle"
-                            else f"ALTER TABLE orders ADD COLUMN {col_name} {col_type}"
-                        )
-                        conn.execute(text(stmt))
+                        conn.exec_driver_sql(ddl)
                         logger.info("Added missing column orders.%s", col_name)
                 except Exception:
                     logger.debug("Column orders.%s may already exist (concurrent DDL)", col_name)
@@ -1004,24 +1034,47 @@ def _ensure_missing_columns(engine) -> None:
     if "invoices" in table_names:
         invoice_cols = {col["name"] for col in insp.get_columns("invoices")}
         invoice_migrations = {
-            "customer_id": "NUMBER" if dialect == "oracle" else "INTEGER",
-            "currency": "VARCHAR2(10 CHAR) DEFAULT 'USD'" if dialect == "oracle" else "VARCHAR(10) DEFAULT 'USD'",
-            "issued_at": "TIMESTAMP DEFAULT CURRENT_TIMESTAMP" if dialect == "oracle" else "TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
-            "due_at": "TIMESTAMP",
-            "paid_at": "TIMESTAMP",
-            "notes": "CLOB" if dialect == "oracle" else "TEXT",
-            "updated_at": "TIMESTAMP DEFAULT CURRENT_TIMESTAMP" if dialect == "oracle" else "TIMESTAMP DEFAULT CURRENT_TIMESTAMP",
+            "customer_id": (
+                "ALTER TABLE invoices ADD (customer_id NUMBER)"
+                if dialect == "oracle"
+                else "ALTER TABLE invoices ADD COLUMN customer_id INTEGER"
+            ),
+            "currency": (
+                "ALTER TABLE invoices ADD (currency VARCHAR2(10 CHAR) DEFAULT 'USD')"
+                if dialect == "oracle"
+                else "ALTER TABLE invoices ADD COLUMN currency VARCHAR(10) DEFAULT 'USD'"
+            ),
+            "issued_at": (
+                "ALTER TABLE invoices ADD (issued_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+                if dialect == "oracle"
+                else "ALTER TABLE invoices ADD COLUMN issued_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"
+            ),
+            "due_at": (
+                "ALTER TABLE invoices ADD (due_at TIMESTAMP)"
+                if dialect == "oracle"
+                else "ALTER TABLE invoices ADD COLUMN due_at TIMESTAMP"
+            ),
+            "paid_at": (
+                "ALTER TABLE invoices ADD (paid_at TIMESTAMP)"
+                if dialect == "oracle"
+                else "ALTER TABLE invoices ADD COLUMN paid_at TIMESTAMP"
+            ),
+            "notes": (
+                "ALTER TABLE invoices ADD (notes CLOB)"
+                if dialect == "oracle"
+                else "ALTER TABLE invoices ADD COLUMN notes TEXT"
+            ),
+            "updated_at": (
+                "ALTER TABLE invoices ADD (updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)"
+                if dialect == "oracle"
+                else "ALTER TABLE invoices ADD COLUMN updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"
+            ),
         }
-        for col_name, col_type in invoice_migrations.items():
+        for col_name, ddl in invoice_migrations.items():
             if col_name not in invoice_cols:
                 try:
                     with engine.begin() as conn:
-                        stmt = (
-                            f"ALTER TABLE invoices ADD ({col_name} {col_type})"
-                            if dialect == "oracle"
-                            else f"ALTER TABLE invoices ADD COLUMN {col_name} {col_type}"
-                        )
-                        conn.execute(text(stmt))
+                        conn.exec_driver_sql(ddl)
                         logger.info("Added missing column invoices.%s", col_name)
                 except Exception:
                     logger.debug("Column invoices.%s may already exist (concurrent DDL)", col_name)

@@ -235,9 +235,10 @@ async def list_orders(request: Request, limit: int = Query(default=100, ge=1, le
                     "FROM orders o LEFT JOIN customers c ON c.id = o.customer_id "
                     "WHERE (:can_view_all = 1 OR o.user_id = :user_id) "
                     "ORDER BY o.created_at DESC "
-                    f"FETCH FIRST {limit} ROWS ONLY"
+                    "FETCH FIRST :row_limit ROWS ONLY"
                 ),
                 {
+                    "row_limit": limit,
                     "can_view_all": 1 if user.get("role") in {"admin", "manager", "service"} else 0,
                     "user_id": int(user["sub"]),
                 },

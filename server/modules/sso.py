@@ -45,7 +45,7 @@ import os
 import secrets
 import time
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import httpx
 import jwt
@@ -320,67 +320,52 @@ async def _upsert_sso_user(claims: dict[str, Any]) -> dict[str, Any]:
 # ── Routes ─────────────────────────────────────────────────────────────
 
 
-def _resolve_redirect_uri(request: Request, fallback_uri: str) -> str:
-    """Resolve callback redirect URI dynamically from validated X-Forwarded-Host."""
-    raw_host = (
-        request.headers.get("x-forwarded-host")
-        or request.headers.get("host")
-        or ""
-    ).split(",")[0].strip()
-    if not raw_host:
-        return fallback_uri
-    host_only = raw_host.split(":")[0].lower()
-
-    allowed_domains_env = os.getenv("ALLOWED_SSO_DOMAINS", "")
-    allowed_domains = [d.strip().lower() for d in allowed_domains_env.split(",") if d.strip()]
-    dns_domain = os.getenv("DNS_DOMAIN", "").strip().lower()
-    if dns_domain and dns_domain not in allowed_domains:
-        allowed_domains.append(dns_domain)
-    dns_sec = os.getenv("DNS_SECONDARY_DOMAIN", "").strip().lower()
-    if dns_sec and dns_sec not in allowed_domains:
-        allowed_domains.append(dns_sec)
-
-    matches = any(
-        host_only == d or host_only == f"shop.{d}" or host_only.endswith("." + d)
-        for d in allowed_domains
+def _sso_request_origin(request: Request) -> tuple[str, str] | None:
+    """Match the request authority against configured Shop HTTPS origins."""
+    authority = (
+        request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+    ).split(",")[0].strip().lower().removesuffix(":443")
+    domains = (
+        os.getenv("DNS_DOMAIN", ""),
+        os.getenv("DNS_SECONDARY_DOMAIN", ""),
+        *os.getenv("ALLOWED_SSO_DOMAINS", "").split(","),
     )
-    if matches and not host_only.endswith(".svc.cluster.local"):
-        forwarded_proto = (
-            request.headers.get("x-forwarded-proto")
-            or request.url.scheme
-            or "https"
-        ).split(",")[0].strip()
-        scheme = (
-            "https"
-            if forwarded_proto in ("https", "http")
-            and not host_only.startswith("127.")
-            and host_only != "localhost"
-            else forwarded_proto
-        )
-        return f"{scheme}://{raw_host}/api/auth/sso/callback"
-    return fallback_uri
+    for configured in domains:
+        domain = configured.strip().lower()
+        if domain and authority in (domain, f"shop.{domain}"):
+            return authority, domain
+    return None
+
+
+def _resolve_redirect_uri(request: Request, fallback_uri: str) -> str:
+    matched = _sso_request_origin(request)
+    if matched is None:
+        return fallback_uri
+    host, _ = matched
+    return urlunsplit(("https", host, "/api/auth/sso/callback", "", ""))
 
 
 def _resolve_cp_broker_url(request: Request) -> str:
-    cp_env = os.environ.get("CONTROL_PLANE_URL", "").rstrip("/")
-    if cp_env and not any(h in cp_env for h in ("127.0.0.1", "localhost")):
-        return cp_env
-    raw_host = (
-        request.headers.get("x-forwarded-host")
-        or request.headers.get("host")
-        or ""
-    ).split(",")[0].strip().split(":")[0]
-    if "." in raw_host:
-        parts = raw_host.split(".")
-        cp_host = "cp." + ".".join(parts[1:])
-        scheme = (
-            request.headers.get("x-forwarded-proto")
-            or request.url.scheme
-            or "https"
-        ).split(",")[0].strip()
-        return f"{scheme}://{cp_host}"
-    dns_domain = os.environ.get("DNS_DOMAIN", "").strip()
-    return f"https://cp.{dns_domain}" if dns_domain else ""
+    configured = os.getenv("CONTROL_PLANE_URL", "").strip()
+    try:
+        broker = urlsplit(configured)
+        if (
+            broker.scheme in {"http", "https"}
+            and broker.hostname
+            and broker.username is None
+            and broker.password is None
+            and broker.hostname not in {"localhost", "127.0.0.1"}
+            and broker.path in {"", "/"}
+            and not broker.query
+            and not broker.fragment
+        ):
+            return urlunsplit((broker.scheme, broker.netloc, "", "", ""))
+    except ValueError:
+        pass
+
+    matched = _sso_request_origin(request)
+    domain = matched[1] if matched else os.getenv("DNS_DOMAIN", "").strip().lower()
+    return urlunsplit(("https", f"cp.{domain}", "", "", "")) if domain else ""
 
 
 def _verify_google_ticket(ticket: str) -> dict | None:
@@ -447,9 +432,11 @@ async def sso_login(
         if idp_val and idp_val.strip().lower() == "google":
             cp_broker = _resolve_cp_broker_url(request)
             redirect_uri = _resolve_redirect_uri(request, cfg.idcs_redirect_uri)
-            from urllib.parse import quote
+            if not cp_broker or not redirect_uri:
+                raise HTTPException(status_code=503, detail="Google SSO is not configured")
             span.set_attribute("auth.method", "google_broker")
-            return RedirectResponse(f"{cp_broker}/api/auth/google/start?return_to={quote(redirect_uri, safe=':/?&=')}", status_code=303)
+            query = urlencode({"return_to": redirect_uri})
+            return RedirectResponse(f"{cp_broker}/api/auth/google/start?{query}", status_code=303)
 
         span.set_attribute("auth.method", "idcs_oidc")
         span.set_attribute("auth.idcs.domain", cfg.idcs_domain_url)
