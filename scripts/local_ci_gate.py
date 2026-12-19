@@ -98,7 +98,7 @@ JOBS: dict[str, list[list[str]]] = {
     ],
     "terraform-fmt": [
         ["terraform", "-chdir=deploy/terraform", "fmt", "-check", "-recursive"],
-        ["tflint", "--init"],
+        ["tflint", "--chdir=deploy/terraform", "--init"],
         ["tflint", "--chdir=deploy/terraform", "--recursive"],
     ],
     "container-scan": [

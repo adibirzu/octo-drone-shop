@@ -3,12 +3,8 @@ plugin "terraform" {
   preset  = "recommended"
 }
 
-plugin "oci" {
-  enabled = false
-}
-
 config {
-  module = true
+  call_module_type = "all"
 }
 
 rule "terraform_required_version" {
