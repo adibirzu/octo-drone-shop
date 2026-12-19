@@ -236,6 +236,20 @@ for path in (tmp.parent / "outside.sock", tmp / ".." / "outside.sock"):
     module.run_commands([["tflint", "--recursive"]], tmp_path / "out")
 
 
+@pytest.mark.parametrize(
+    ("system", "sandbox_exec"), [("Linux", "/usr/bin/sandbox-exec"), ("Darwin", None)]
+)
+def test_executor_requires_macos_sandbox(tmp_path, monkeypatch, system, sandbox_exec):
+    module = load_gate_module()
+    monkeypatch.setattr(module.platform, "system", lambda: system)
+    monkeypatch.setattr(module.shutil, "which", lambda name: sandbox_exec)
+    monkeypatch.setattr(module.subprocess, "run", lambda *args, **kwargs: pytest.fail("executed command"))
+    output = tmp_path / "out"
+    with pytest.raises(RuntimeError, match="macOS sandbox-exec required"):
+        module.run_commands([["nope"]], output)
+    assert not output.exists()
+
+
 def test_minimal_allowlist_env_strips_provider_and_db_credentials(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -254,15 +268,16 @@ def test_minimal_allowlist_env_strips_provider_and_db_credentials(
     for key, val in synthetic_secrets.items():
         monkeypatch.setenv(key, val)
 
-    env_dump = tmp_path / "child_env.json"
-    cmd = [
-        sys.executable,
-        "-c",
-        f"import json, os, pathlib; pathlib.Path({str(env_dump)!r}).write_text(json.dumps(dict(os.environ)))",
-    ]
-    result = module.run_commands([cmd], tmp_path / "env-job")
+    child_env = {}
+
+    def inspect(argv, *, env, **kwargs):
+        assert argv[:2] == ["sandbox-exec", "-p"]
+        child_env.update(env)
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(module.subprocess, "run", inspect)
+    result = module._run_sandboxed_commands([["inspect-env"]], tmp_path / "env-job")
     assert result[0]["exit_code"] == 0
-    child_env = json.loads(env_dump.read_text())
 
     for secret_key in synthetic_secrets:
         assert secret_key not in child_env, f"Credential variable leaked into child env: {secret_key}"
@@ -291,7 +306,7 @@ def test_missing_executable_timeout_and_atomic_private_writes(
         return real_run(argv, **kwargs)
 
     monkeypatch.setattr(module.subprocess, "run", fake_run)
-    results = module.run_commands(
+    results = module._run_sandboxed_commands(
         [["trigger-oserror-binary"], ["trigger-timeout-binary"]],
         tmp_path / "err-job",
     )
@@ -352,7 +367,7 @@ def test_audit_reads_only_clean_package_configs(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(argv, 0)
 
     monkeypatch.setattr(module.subprocess, "run", inspect)
-    assert module.run_commands([["audit"]], tmp_path, allow_network=True)[0]["exit_code"] == 0
+    assert module._run_sandboxed_commands([["audit"]], tmp_path, allow_network=True)[0]["exit_code"] == 0
     assert len(observed) == 1
 
 
@@ -445,5 +460,5 @@ def test_executor_refuses_existing_public_output_directory(tmp_path, monkeypatch
     public.chmod(0o755)
     monkeypatch.setattr(module.subprocess, "run", lambda *args, **kwargs: pytest.fail("executed command"))
     with pytest.raises(RuntimeError, match="private"):
-        module.run_commands([["nope"]], public)
+        module._run_sandboxed_commands([["nope"]], public)
     assert stat.S_IMODE(public.stat().st_mode) == 0o755
