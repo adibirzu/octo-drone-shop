@@ -570,6 +570,94 @@ def test_sso_pkce_cookie_dev_opt_out_checks_peer_and_forwarding(sso_cookie_clien
     assert cookie["samesite"].lower() == "lax"
 
 
+@pytest.fixture
+def google_callback(app_factory, monkeypatch):
+    verify_ticket = Mock()
+    upsert = AsyncMock(return_value={"id": 1, "username": "local-user", "role": "user"})
+    issue_token = Mock(return_value="synthetic-session")
+    monkeypatch.setattr(sso, "_verify_google_ticket", verify_ticket)
+    monkeypatch.setattr(sso, "_upsert_sso_user", upsert)
+    monkeypatch.setattr(sso, "issue_token", issue_token)
+    with TestClient(app_factory(sso.router), raise_server_exceptions=False) as client:
+        def callback(payload):
+            verify_ticket.return_value = payload
+            return client.get(
+                "/api/auth/sso/callback",
+                params={"google_ticket": "test-provider-ticket"},
+                follow_redirects=False,
+            )
+
+        yield callback, upsert, issue_token
+
+
+@pytest.mark.parametrize("field,limit", [("email", 200), ("sub", 296), ("name", 200)])
+@pytest.mark.parametrize(
+    "case,value",
+    [
+        ("missing", None),
+        ("null", None),
+        ("boolean", False),
+        ("number", 7),
+        ("list", ["text"]),
+        ("dictionary", {"value": "text"}),
+        ("blank", "  "),
+        ("oversized", None),
+        ("oversized-multibyte", None),
+        ("unpaired-surrogate", "\ud800"),
+    ],
+    ids=["missing", "null", "boolean", "number", "list", "dictionary", "blank", "oversized",
+         "oversized-multibyte", "unpaired-surrogate"],
+)
+def test_google_callback_rejects_malformed_ticket_fields(google_callback, field, limit, case, value):
+    callback, upsert, issue_token = google_callback
+    payload = {"email": "customer@example.test", "sub": "provider-subject", "name": "Customer"}
+    if case == "missing":
+        payload.pop(field)
+    elif case == "oversized":
+        payload[field] = "x" * (limit + 1)
+    elif case == "oversized-multibyte":
+        payload[field] = "é" * (limit // 2 + 1)
+    else:
+        payload[field] = value
+
+    response = callback(payload)
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Invalid Google sign-in ticket"}
+    assert SESSION_COOKIE_NAME not in response.cookies
+    upsert.assert_not_awaited()
+    issue_token.assert_not_called()
+
+
+def test_google_callback_accepts_well_formed_ticket(google_callback):
+    callback, upsert, issue_token = google_callback
+    email = "a" * 187 + "@example.test"
+    subject = "s" * 296
+    name = "é" * 100
+
+    response = callback({"email": email.upper(), "sub": subject, "name": name})
+
+    assert response.status_code == 302
+    assert response.headers["location"] == "/"
+    assert response.cookies[SESSION_COOKIE_NAME] == "synthetic-session"
+    upsert.assert_awaited_once_with({
+        "sub": subject, "email": email, "name": name, "user_email": email, "full_name": name,
+    })
+    issue_token.assert_called_once_with(user_id=1, username="local-user", role="user", auth_method="google_sso")
+
+
+def test_google_callback_rejects_an_empty_verified_payload(google_callback):
+    callback, upsert, issue_token = google_callback
+
+    response = callback({})
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Invalid Google sign-in ticket"}
+    assert SESSION_COOKIE_NAME not in response.cookies
+    upsert.assert_not_awaited()
+    issue_token.assert_not_called()
+
+
 @pytest.mark.asyncio
 async def test_distinct_subjects_with_same_display_create_distinct_users(monkeypatch):
     from contextlib import asynccontextmanager

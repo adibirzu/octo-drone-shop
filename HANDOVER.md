@@ -52,3 +52,11 @@ Open at verification time. The list shows recent dependency updates.
   probes with `OCTO_PLATFORM_STATUS_TARGETS`; see [KB.md](KB.md).
 - Local KAG lookup and verification instructions are in [AGENTS.md](AGENTS.md).
   Local tests do not establish live IDCS, database, deployment or release acceptance.
+
+## 2026-12-18 status snapshot
+
+- Main at `237505b` passed root pytest locally: 432 passed, 1 skipped. This is local test evidence, not provider or release acceptance.
+- PR #57 adds IDCS SSO changes and this KB; PR #58 repairs hosted security-gate configuration. At the time, both awaited independent review and full runner verification.
+- PR #52 was closed as superseded by this handover. Review current GitHub state before taking action on dependency updates.
+- The full local gate was unavailable in the restricted worker: nested Seatbelt returned `sandbox_apply: Operation not permitted`, and the documented TFLint and Semgrep rule prerequisites were absent. Run the gate on an equipped runner.
+- `npm run test:e2e:health` contacts configured Shop and CRM endpoints, and `scripts/demo/cap_smoke.sh` invokes live HTTP and kubectl; neither is an offline gate.
