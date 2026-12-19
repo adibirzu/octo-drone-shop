@@ -419,6 +419,27 @@ def _verify_google_ticket(ticket: str) -> dict | None:
         return None
 
 
+def _google_ticket_claims(ticket_data: dict[str, Any]) -> dict[str, str] | None:
+    claims: dict[str, str] = {}
+    # Reserve four bytes for the "sso:" prefix within the password hash column's limit.
+    for field, max_bytes in (("email", 200), ("sub", 296), ("name", 200)):
+        value = ticket_data.get(field)
+        if not isinstance(value, str) or len(value) > max_bytes:
+            return None
+        normalized = value.strip()
+        if field == "email":
+            normalized = normalized.lower()
+        try:
+            raw_size = len(value.encode("utf-8"))
+            normalized_size = len(normalized.encode("utf-8"))
+        except UnicodeEncodeError:
+            return None
+        if raw_size > max_bytes or not 0 < normalized_size <= max_bytes:
+            return None
+        claims[field] = normalized
+    return {**claims, "user_email": claims["email"], "full_name": claims["name"]}
+
+
 @router.get("/status")
 async def sso_status() -> dict:
     return {
@@ -514,17 +535,11 @@ async def sso_callback(
     with tracer.start_as_current_span("auth.sso.callback") as span:
         if google_ticket:
             ticket_data = _verify_google_ticket(google_ticket)
-            if not ticket_data:
+            if ticket_data is None:
                 return RedirectResponse(url="/login?sso_error=invalid_ticket", status_code=302)
-            email = (ticket_data.get("email") or ticket_data.get("sub") or "").strip().lower()
-            name = ticket_data.get("name") or email.split("@")[0]
-            claims = {
-                "sub": ticket_data.get("sub") or email,
-                "email": email,
-                "name": name,
-                "user_email": email,
-                "full_name": name,
-            }
+            claims = _google_ticket_claims(ticket_data)
+            if claims is None:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid Google sign-in ticket")
             user = await _upsert_sso_user(claims)
             bearer = issue_token(
                 user_id=int(user["id"]),
