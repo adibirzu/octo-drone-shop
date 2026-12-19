@@ -114,11 +114,20 @@ def _datetime_value(payload: dict, key: str) -> datetime | None:
     return parsed
 
 
-async def _require_existing_row(db, table: str, row_id: int, field_name: str = "id") -> dict:
-    result = await db.execute(
-        text(f"SELECT * FROM {table} WHERE {field_name} = :value FETCH FIRST 1 ROWS ONLY"),  # noqa: S608
-        {"value": row_id},
-    )
+_ADMIN_ROW_LOOKUPS = {
+    "shops": text("SELECT * FROM shops WHERE id = :value FETCH FIRST 1 ROWS ONLY"),
+    "products": text("SELECT * FROM products WHERE id = :value FETCH FIRST 1 ROWS ONLY"),
+    "customers": text("SELECT * FROM customers WHERE id = :value FETCH FIRST 1 ROWS ONLY"),
+    "orders": text("SELECT * FROM orders WHERE id = :value FETCH FIRST 1 ROWS ONLY"),
+    "invoices": text("SELECT * FROM invoices WHERE id = :value FETCH FIRST 1 ROWS ONLY"),
+}
+
+
+async def _require_existing_row(db, table: str, row_id: int) -> dict:
+    query = _ADMIN_ROW_LOOKUPS.get(table)
+    if query is None:
+        raise ValueError(f"Unsupported admin lookup: {table}")
+    result = await db.execute(query, {"value": row_id})
     row = result.mappings().first()
     if not row:
         raise HTTPException(status_code=404, detail=f"{table[:-1].title()} not found")

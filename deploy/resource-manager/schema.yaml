@@ -34,7 +34,6 @@ variableGroups:
     variables:
       - app_log_id
       - app_log_group_id
-      - la_namespace
       - la_log_group_id
 
   - title: "WAF policies"
@@ -125,12 +124,6 @@ variables:
     title: "Log group owning the app log"
     dependsOn:
       compartmentId: compartment_id
-    required: false
-
-  la_namespace:
-    type: string
-    title: "Log Analytics namespace"
-    description: "Look up once with: oci log-analytics namespace list-namespaces"
     required: false
 
   la_log_group_id:

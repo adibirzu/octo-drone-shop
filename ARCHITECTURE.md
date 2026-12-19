@@ -4,9 +4,9 @@ This document describes the high-level architecture of the OCTO Drone Shop appli
 
 ## High-Level System Architecture
 
-Code-backed as of 2026-12-18. The diagram shows possible integrations; arrows do not establish that any service is configured, reachable, or accepted in a deployment. See `server/main.py`, `server/config.py`, and `server/database.py` for runtime behavior.
+Code-backed as of 2026-12-19. The diagram shows supported integrations. Live deployment status requires separate verification. See `server/main.py`, `server/config.py`, and `server/database.py` for runtime behavior.
 
-The OCTO Drone Shop is a FastAPI e-commerce application with a Go workflow gateway and optional integrations. `server/main.py` registers the application routers and static assets. Configuration selects PostgreSQL through `DATABASE_URL` or Oracle ATP; a shared CRM database and the OCI services below describe a deployment option, not a verified current deployment. Integration URLs are independently configurable.
+The OCTO Drone Shop is a FastAPI e-commerce application with a Go workflow gateway and optional integrations. `server/main.py` registers the application routers and static assets. Configuration selects PostgreSQL through `DATABASE_URL` or Oracle ATP. Deployments can share a database with CRM and configure each integration URL independently.
 
 ```mermaid
 flowchart TD
@@ -85,6 +85,12 @@ flowchart TD
     DB -.->|MonitoredResource: octo-atp| StackMonitoring[OCI Stack Monitoring]
     DroneShop -.-> StackMonitoring
 ```
+
+## SSO account resolution
+
+The callback verifies the provider identity before looking up the local account by its subject-derived username. A subject match takes precedence when the provider email changes. Email fallback can reuse an eligible local account. An ambiguous email match or one bound to a different subject returns a generic HTTP 403 before a session is issued. Inactive accounts are denied.
+
+The IDCS success log records the authentication method and role. It omits the raw email, provider subject, and local username. The callback span also omits the local username.
 
 ## Deployment Bill of Materials
 

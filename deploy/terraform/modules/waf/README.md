@@ -16,7 +16,6 @@ per public frontend with:
 | `display_name` | policy name |
 | `domain` | public hostname (informational, used for tagging + logs) |
 | `mode` | `DETECTION` (default) or `BLOCK` |
-| `log_group_id` | OCI Logging log group OCID that receives WAF events |
 | `admin_allow_cidrs` | CIDRs allowed on `/api/admin/*`; empty = no admin rule emitted |
 
 ## Outputs

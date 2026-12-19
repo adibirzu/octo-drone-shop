@@ -36,7 +36,6 @@ module "stack" {
   waf_log_group_id  = var.waf_log_group_id
   admin_allow_cidrs = var.admin_allow_cidrs
 
-  la_namespace    = var.la_namespace
   la_log_group_id = var.la_log_group_id
 
   # APM Domain + RUM
