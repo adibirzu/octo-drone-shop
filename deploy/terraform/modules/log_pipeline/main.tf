@@ -4,6 +4,7 @@
 ###############################################################################
 
 terraform {
+  required_version = ">= 1.6.0"
   required_providers {
     oci = {
       source  = "oracle/oci"
@@ -30,19 +31,9 @@ variable "source_log_id" {
   description = "OCI Logging log OCID within the source log group."
 }
 
-variable "la_namespace" {
-  type = string
-}
-
 variable "la_log_group_id" {
   type        = string
   description = "OCI Log Analytics log group OCID (destination)."
-}
-
-variable "la_entity_id" {
-  type        = string
-  default     = ""
-  description = "Optional Log Analytics entity to associate logs with."
 }
 
 variable "la_source_name" {

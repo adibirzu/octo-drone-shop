@@ -9,7 +9,6 @@
 #     display_name    = "octo-waf-shop"
 #     domain          = var.shop_domain
 #     mode            = var.waf_mode            # DETECTION | BLOCK
-#     log_group_id    = var.waf_log_group_id
 #     admin_allow_cidrs = var.admin_allow_cidrs # applied on /api/admin/*
 #   }
 #
@@ -17,6 +16,7 @@
 ###############################################################################
 
 terraform {
+  required_version = ">= 1.6.0"
   required_providers {
     oci = {
       source  = "oracle/oci"
@@ -48,11 +48,6 @@ variable "mode" {
     condition     = contains(["DETECTION", "BLOCK"], upper(var.mode))
     error_message = "mode must be DETECTION or BLOCK."
   }
-}
-
-variable "log_group_id" {
-  type        = string
-  description = "OCI Logging log group OCID that will receive WAF events."
 }
 
 variable "admin_allow_cidrs" {

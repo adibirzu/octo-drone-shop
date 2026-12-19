@@ -32,10 +32,9 @@ the audit. Its lint command runs offline.
 
 TFLint uses Unix sockets inside the gate's private temporary directory for its
 bundled plugin. Seatbelt denies IP networking for TFLint. The gate runs
-`tflint --init` at the repository root to match the hosted job, then lints
+`tflint --chdir=deploy/terraform --init` to match the hosted job, then lints
 `deploy/terraform` recursively. If that directory gains an external plugin,
-the initialization step will need to target that directory and the plugin will
-need to be provisioned before the offline run.
+the plugin must be provisioned before the offline run.
 
 The receipt and command logs live under `.gate/local-ci` by default. Keep them
 private. A command or scanner failure makes the aggregate fail. Stage new files
