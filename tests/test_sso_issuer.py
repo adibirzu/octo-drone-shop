@@ -17,6 +17,7 @@ from server.modules import sso
 pytestmark = [pytest.mark.unit, pytest.mark.security]
 DOMAIN = "https://idcs-example.identity.oraclecloud.com:443"
 OCI_ISSUER = "https://identity.oraclecloud.com/"
+_real_upsert = sso._upsert_sso_user
 
 
 @pytest.fixture(scope="module")
@@ -266,3 +267,66 @@ def test_callback_rejects_login_when_jwt_verification_is_disabled(idcs, monkeypa
     assert SESSION_COOKIE_NAME not in response.cookies
     assert not userinfo.called
     upsert.assert_not_awaited()
+
+
+def test_callback_reuses_non_email_subject_and_denies_disabled_user(idcs, monkeypatch):
+    from contextlib import asynccontextmanager
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.dialects import sqlite
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from server.database import Base
+    from tests.test_postgres_boolean_queries import DialectCheckedSession
+
+    callback, _, _, userinfo = idcs
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+
+    @asynccontextmanager
+    async def get_db():
+        with Session(engine) as session:
+            yield DialectCheckedSession(session, sqlite.dialect())
+            session.commit()
+
+    monkeypatch.setattr(sso, "get_db", get_db)
+    monkeypatch.setattr(sso, "_upsert_sso_user", _real_upsert)
+    userinfo.respond(200, json={"sub": "service-user-1", "preferred_username": "service-user-1"})
+    claims = {"sub": "service-user-1", "email": None, "preferred_username": "service-user-1"}
+    for _ in range(2):
+        response = callback(claims, access_token="synthetic-access-token")
+        assert response.status_code == 302, response.text
+        assert SESSION_COOKIE_NAME in response.cookies
+    with engine.begin() as conn:
+        assert conn.execute(text("SELECT count(*) FROM users")).scalar_one() == 1
+        conn.execute(text("UPDATE users SET is_active = 0"))
+    response = callback(claims, access_token="synthetic-access-token")
+    assert response.status_code == 403
+    assert SESSION_COOKIE_NAME not in response.cookies
+    engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_distinct_subjects_with_same_display_create_distinct_users(monkeypatch):
+    from contextlib import asynccontextmanager
+    from sqlalchemy import create_engine
+    from sqlalchemy.dialects import sqlite
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from server.database import Base
+    from tests.test_postgres_boolean_queries import DialectCheckedSession
+
+    engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+
+    @asynccontextmanager
+    async def get_db():
+        with Session(engine) as session:
+            yield DialectCheckedSession(session, sqlite.dialect())
+            session.commit()
+
+    monkeypatch.setattr(sso, "get_db", get_db)
+    first = await sso._upsert_sso_user({"sub": "subject-1", "email": "first@example.test", "name": "Same Name"})
+    second = await sso._upsert_sso_user({"sub": "subject-2", "email": "second@example.test", "name": "Same Name"})
+    assert first["id"] != second["id"]
+    assert first["username"] != second["username"]
+    engine.dispose()

@@ -277,11 +277,11 @@ async def _upsert_sso_user(claims: dict[str, Any]) -> dict[str, Any]:
     """
     email = (claims.get("email") or "").strip().lower()
     sub = (claims.get("sub") or "").strip()
-    display = claims.get("name") or claims.get("preferred_username") or email
     if not email or not sub:
         raise HTTPException(status_code=400, detail="ID token missing email/sub")
 
-    username = (display or email.split("@")[0]).lower().replace(" ", ".")
+    subject_digest = hashlib.sha256(sub.encode("utf-8")).hexdigest()
+    username = f"sso-{subject_digest}"
     role = "user"  # Role assignment is intentionally NOT taken from the token claims
 
     async with get_db() as db:
@@ -294,6 +294,8 @@ async def _upsert_sso_user(claims: dict[str, Any]) -> dict[str, Any]:
         )
         row = existing.mappings().first()
         if row:
+            if row["is_active"] in (False, 0, "0", None):
+                raise HTTPException(status_code=403, detail="User is inactive")
             await db.execute(
                 text("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = :id"),
                 {"id": row["id"]},
@@ -601,7 +603,8 @@ async def sso_callback(
         if not email and isinstance(access_token, str) and access_token:
             email = await _userinfo_email(access_token, subject)
         if not email:
-            raise HTTPException(status_code=400, detail="ID token missing email/sub")
+            digest = hashlib.sha256(subject.strip().encode("utf-8")).hexdigest()
+            email = f"{digest}@idcs.local"
 
         user = await _upsert_sso_user({**claims, "email": email})
         bearer = issue_token(
