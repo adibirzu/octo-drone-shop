@@ -78,6 +78,18 @@ _OCI_IDCS_ISSUER = "https://identity.oraclecloud.com/"
 # ── PKCE helpers ───────────────────────────────────────────────────────
 
 
+def _sso_cookie_options(request: Request) -> dict[str, Any]:
+    allow_local_http = (
+        not cfg.session_cookie_secure
+        and cfg.environment.strip().lower() == "development"
+        and request.url.scheme == "http"
+        and request.url.hostname in {"localhost", "127.0.0.1", "::1"}
+        and request.headers.get("x-forwarded-proto", "").strip().lower() in {"", "http"}
+        and not cfg.shop_public_url.lower().startswith("https://")
+    )
+    return {"secure": not allow_local_http, "httponly": True, "samesite": "lax"}
+
+
 def _b64url(value: bytes) -> str:
     return base64.urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
 
@@ -493,10 +505,8 @@ async def sso_login(
         _PKCE_COOKIE,
         cookie_payload,
         max_age=_PKCE_TTL_SECONDS,
-        httponly=True,
-        secure=request.url.scheme == "https",
-        samesite="lax",
         path="/",
+        **_sso_cookie_options(request),
     )
     push_log("INFO", "SSO login initiated", **{"auth.method": "idcs_sso"})
     return redirect
@@ -532,16 +542,14 @@ async def sso_callback(
                 role=str(user["role"]),
                 auth_method="google_sso",
             )
-            is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+            cookie_options = _sso_cookie_options(request)
             redirect = RedirectResponse(url="/", status_code=302)
-            redirect.delete_cookie(_PKCE_COOKIE, path="/")
+            redirect.delete_cookie(_PKCE_COOKIE, path="/", **cookie_options)
             redirect.set_cookie(
                 SESSION_COOKIE_NAME,
                 bearer,
-                httponly=True,
-                secure=is_https,
-                samesite="lax",
                 path="/",
+                **cookie_options,
             )
             return redirect
 
@@ -646,16 +654,14 @@ async def sso_callback(
         span.set_attribute("auth.method", "idcs_sso")
 
         # Drop the PKCE cookie and set the session cookie.
-        is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+        cookie_options = _sso_cookie_options(request)
         redirect = RedirectResponse(url="/", status_code=302)
-        redirect.delete_cookie(_PKCE_COOKIE, path="/")
+        redirect.delete_cookie(_PKCE_COOKIE, path="/", **cookie_options)
         redirect.set_cookie(
             SESSION_COOKIE_NAME,
             bearer,
-            httponly=True,
-            secure=is_https,
-            samesite="lax",
             path="/",
+            **cookie_options,
         )
         return redirect
 
@@ -671,6 +677,7 @@ async def sso_logout(request: Request):
         response = RedirectResponse(url=logout_url, status_code=302)
     else:
         response = JSONResponse({"status": "logged_out"})
-    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
-    response.delete_cookie(_PKCE_COOKIE, path="/")
+    cookie_options = _sso_cookie_options(request)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/", **cookie_options)
+    response.delete_cookie(_PKCE_COOKIE, path="/", **cookie_options)
     return response

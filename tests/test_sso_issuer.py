@@ -1,5 +1,6 @@
 import importlib
 import time
+from http.cookies import SimpleCookie
 from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -426,6 +427,120 @@ def test_callback_login_logs_omit_raw_email_and_subject(idcs, monkeypatch):
     assert any("SSO login" in call.args[1] for call in log.call_args_list)
     assert email not in repr(log.call_args_list)
     assert subject not in repr(log.call_args_list)
+
+
+@pytest.fixture
+def sso_cookie_client(app_factory, monkeypatch):
+    async def verify_id_token(_):
+        return {"sub": "provider-subject", "email": "customer@example.test", "name": "Customer"}
+
+    monkeypatch.setenv("AUTH_TOKEN_SECRET", uuid4().hex)
+    monkeypatch.setattr(sso, "_verify_id_token", verify_id_token)
+    monkeypatch.setattr(sso, "_verify_google_ticket", lambda _: {
+        "sub": "provider-subject", "email": "customer@example.test", "name": "Customer",
+    })
+    monkeypatch.setattr(sso, "_upsert_sso_user", AsyncMock(
+        return_value={"id": 1, "username": "local-user", "role": "user"},
+    ))
+    monkeypatch.setattr(sso, "push_log", Mock())
+
+    def create_client(base_url, public_url, environment, cookie_setting, forwarded_proto):
+        with monkeypatch.context() as env:
+            env.setenv("ENVIRONMENT", environment)
+            env.setenv("SHOP_PUBLIC_URL", public_url)
+            env.setenv("DNS_DOMAIN", "")
+            env.setenv("IDCS_DOMAIN_URL", DOMAIN)
+            env.setenv("IDCS_CLIENT_ID", "test-client")
+            env.setenv("IDCS_CLIENT_SECRET", uuid4().hex)
+            env.setenv("IDCS_REDIRECT_URI", f"{public_url}/api/auth/sso/callback")
+            if cookie_setting is None:
+                env.delenv("SESSION_COOKIE_SECURE", raising=False)
+            else:
+                env.setenv("SESSION_COOKIE_SECURE", cookie_setting)
+            settings = importlib.reload(config).Config()
+        importlib.reload(config)
+        monkeypatch.setattr(sso, "cfg", settings)
+        headers = {"x-forwarded-proto": forwarded_proto} if forwarded_proto else {}
+        return TestClient(app_factory(sso.router), base_url=base_url, headers=headers)
+
+    return create_client
+
+
+def _response_cookies(response):
+    cookies = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookies.load(header)
+    return cookies
+
+
+@pytest.mark.parametrize("route", ["login", "idcs", "google", "logout"])
+@pytest.mark.parametrize("forwarded_proto,cookie_setting", [("", None), ("https", "false")])
+def test_sso_production_cookies_are_secure_behind_tls_termination(
+    sso_cookie_client, route, forwarded_proto, cookie_setting,
+):
+    with sso_cookie_client(
+        "http://shop.example.test", "https://shop.example.test", "production",
+        cookie_setting, forwarded_proto,
+    ) as client:
+        if route == "login":
+            response = client.get("/api/auth/sso/login", follow_redirects=False)
+            expected = {sso._PKCE_COOKIE: False}
+        elif route == "idcs":
+            login = client.get("/api/auth/sso/login", follow_redirects=False)
+            state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+            pkce = _response_cookies(login)[sso._PKCE_COOKIE]
+            with respx.mock() as provider:
+                provider.post(f"{DOMAIN}/oauth2/v1/token").respond(200, json={"id_token": "fixture"})
+                response = client.get(
+                    "/api/auth/sso/callback",
+                    params={"code": "fixture-code", "state": state},
+                    headers={"cookie": f"{pkce.key}={pkce.coded_value}"},
+                    follow_redirects=False,
+                )
+            expected = {SESSION_COOKIE_NAME: False, sso._PKCE_COOKIE: True}
+        elif route == "google":
+            response = client.get(
+                "/api/auth/sso/callback", params={"google_ticket": "fixture"}, follow_redirects=False,
+            )
+            expected = {SESSION_COOKIE_NAME: False, sso._PKCE_COOKIE: True}
+        else:
+            response = client.get("/api/auth/sso/logout", follow_redirects=False)
+            expected = {SESSION_COOKIE_NAME: True, sso._PKCE_COOKIE: True}
+
+    assert response.status_code == 302
+    cookies = _response_cookies(response)
+    assert set(cookies) == set(expected)
+    for name, expired in expected.items():
+        cookie = cookies[name]
+        assert cookie["secure"], name
+        assert cookie["httponly"], name
+        assert cookie["samesite"].lower() == "lax"
+        assert (cookie["max-age"] == "0") == expired
+
+
+@pytest.mark.parametrize(
+    "base_url,public_url,cookie_setting,forwarded_proto,secure",
+    [
+        pytest.param("http://localhost", "http://localhost", None, "", True, id="default"),
+        pytest.param("http://localhost", "http://localhost", "false", "", False, id="explicit-http-opt-out"),
+        pytest.param("http://localhost", "http://localhost", "typo", "", True, id="invalid-setting"),
+        pytest.param("https://localhost", "http://localhost", "false", "", True, id="https-request"),
+        pytest.param("http://localhost", "https://shop.example.test", "false", "", True, id="https-public-url"),
+        pytest.param("http://localhost", "http://localhost", "false", "https", True, id="https-forwarding"),
+        pytest.param("http://shop.example.test", "http://shop.example.test", "false", "", True, id="non-loopback"),
+    ],
+)
+def test_sso_pkce_cookie_dev_opt_out_is_limited_to_local_http(
+    sso_cookie_client, base_url, public_url, cookie_setting, forwarded_proto, secure,
+):
+    with sso_cookie_client(base_url, public_url, "development", cookie_setting, forwarded_proto) as client:
+        response = client.get("/api/auth/sso/login", follow_redirects=False)
+
+    assert response.status_code == 302
+    cookie = _response_cookies(response)[sso._PKCE_COOKIE]
+    assert bool(cookie["secure"]) is secure
+    assert cookie["httponly"]
+    assert cookie["samesite"].lower() == "lax"
 
 
 @pytest.mark.asyncio
