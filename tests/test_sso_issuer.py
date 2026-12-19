@@ -1,6 +1,6 @@
 import importlib
 import time
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -8,6 +8,7 @@ import jwt
 import pytest
 import respx
 from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from server import config
@@ -305,6 +306,126 @@ def test_callback_reuses_non_email_subject_and_denies_disabled_user(idcs, monkey
     assert response.status_code == 403
     assert SESSION_COOKIE_NAME not in response.cookies
     engine.dispose()
+
+
+@pytest.fixture
+def sso_users_db(monkeypatch):
+    from contextlib import asynccontextmanager
+    from sqlalchemy import create_engine
+    from sqlalchemy.dialects import sqlite
+    from sqlalchemy.orm import Session
+    from sqlalchemy.pool import StaticPool
+    from server.database import User
+    from tests.test_postgres_boolean_queries import DialectCheckedSession
+
+    engine = create_engine("sqlite://", poolclass=StaticPool)
+    User.__table__.create(engine)
+
+    @asynccontextmanager
+    async def get_db():
+        with Session(engine) as session:
+            yield DialectCheckedSession(session, sqlite.dialect())
+            session.commit()
+
+    monkeypatch.setattr(sso, "get_db", get_db)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("binding", ["both", "legacy-marker", "subject-username"])
+async def test_sso_email_fallback_denies_a_different_bound_subject(sso_users_db, binding):
+    from sqlalchemy import text
+
+    email = "bound@example.test"
+    owner = await sso._upsert_sso_user({"sub": "bound-subject", "email": email})
+    with sso_users_db.begin() as conn:
+        if binding == "legacy-marker":
+            conn.execute(text("UPDATE users SET username = 'legacy-user' WHERE id = :id"), {"id": owner["id"]})
+        elif binding == "subject-username":
+            conn.execute(text("UPDATE users SET password_hash = 'fixture-hash' WHERE id = :id"), {"id": owner["id"]})
+
+    with pytest.raises(HTTPException) as denied:
+        await sso._upsert_sso_user({"sub": "other-subject", "email": email})
+
+    assert denied.value.status_code == 403
+    assert email not in denied.value.detail
+    assert "bound-subject" not in denied.value.detail
+    with sso_users_db.connect() as conn:
+        assert conn.execute(text("SELECT id, last_login FROM users")).all() == [(owner["id"], None)]
+
+
+@pytest.mark.asyncio
+async def test_sso_subject_match_wins_over_another_rows_email(sso_users_db):
+    email = "bound@example.test"
+    other = await sso._upsert_sso_user({"sub": "other-subject", "email": email})
+    owner = await sso._upsert_sso_user({"sub": "bound-subject", "email": "synthetic@idcs.local"})
+
+    result = await sso._upsert_sso_user({"sub": "bound-subject", "email": email})
+
+    assert result["id"] == owner["id"]
+    assert result["id"] != other["id"]
+
+
+@pytest.mark.asyncio
+async def test_sso_email_fallback_reuses_an_unbound_local_account(sso_users_db):
+    from sqlalchemy import text
+
+    with sso_users_db.begin() as conn:
+        conn.execute(text(
+            "INSERT INTO users (username, email, password_hash, role, is_active) "
+            "VALUES ('local-user', 'Local@example.test', 'fixture-hash', 'user', 1)"
+        ))
+        user_id = conn.execute(text("SELECT id FROM users")).scalar_one()
+
+    result = await sso._upsert_sso_user({"sub": "new-subject", "email": "local@example.test"})
+
+    assert result["id"] == user_id
+    assert result["username"] == "local-user"
+    assert "password_hash" not in result
+    with sso_users_db.connect() as conn:
+        assert conn.execute(text("SELECT password_hash FROM users")).scalar_one() == "fixture-hash"
+
+
+@pytest.mark.asyncio
+async def test_sso_email_fallback_denies_ambiguous_case_variants(sso_users_db):
+    from sqlalchemy import text
+
+    with sso_users_db.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO users (username, email, password_hash, role, is_active) "
+                "VALUES (:username, :email, 'fixture-hash', 'user', 1)"
+            ),
+            [
+                {"username": "first", "email": "Local@example.test"},
+                {"username": "second", "email": "local@example.test"},
+            ],
+        )
+
+    with pytest.raises(HTTPException) as denied:
+        await sso._upsert_sso_user({"sub": "new-subject", "email": "local@example.test"})
+
+    assert denied.value.status_code == 403
+
+
+def test_callback_login_logs_omit_raw_email_and_subject(idcs, monkeypatch):
+    callback, _, upsert, _ = idcs
+    email = "private-user@example.test"
+    subject = "private-subject"
+    upsert.return_value.update(username=email, email=email)
+    log = Mock()
+    monkeypatch.setattr(sso, "push_log", log)
+
+    response = callback({"email": email, "sub": subject})
+
+    assert response.status_code == 302
+    assert SESSION_COOKIE_NAME in response.cookies
+    assert any("SSO login" in call.args[1] for call in log.call_args_list)
+    assert email not in repr(log.call_args_list)
+    assert subject not in repr(log.call_args_list)
 
 
 @pytest.mark.asyncio

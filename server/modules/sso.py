@@ -42,6 +42,7 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 import secrets
 import time
 from typing import Any
@@ -52,6 +53,7 @@ import jwt
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy import bindparam, text
+from sqlalchemy.exc import IntegrityError
 
 from server.active_flags import ActiveFlag
 from server.auth_security import SESSION_COOKIE_NAME, _secret_bytes, issue_token
@@ -282,41 +284,60 @@ async def _upsert_sso_user(claims: dict[str, Any]) -> dict[str, Any]:
 
     subject_digest = hashlib.sha256(sub.encode("utf-8")).hexdigest()
     username = f"sso-{subject_digest}"
+    subject_marker = f"sso:{sub}"
     role = "user"  # Role assignment is intentionally NOT taken from the token claims
 
     async with get_db() as db:
-        existing = await db.execute(
-            text(
-                "SELECT id, username, email, role, is_active "
-                "FROM users WHERE username = :username OR lower(email) = :email FETCH FIRST 1 ROWS ONLY"
-            ),
-            {"username": username, "email": email},
+        by_subject = text(
+            "SELECT id, username, email, role, is_active, password_hash "
+            "FROM users WHERE username = :username"
         )
+        existing = await db.execute(by_subject, {"username": username})
         row = existing.mappings().first()
+        if row is None:
+            email_matches = await db.execute(
+                text(
+                    "SELECT id, username, email, role, is_active, password_hash "
+                    "FROM users WHERE lower(email) = :email"
+                ),
+                {"email": email},
+            )
+            matches = email_matches.mappings().fetchmany(2)
+            if len(matches) > 1:
+                raise HTTPException(status_code=403, detail="SSO sign-in denied")
+            if matches:
+                row = matches[0]
+                if re.fullmatch(r"sso-[0-9a-f]{64}", row["username"]):
+                    raise HTTPException(status_code=403, detail="SSO sign-in denied")
+
         if row:
+            password_hash = row["password_hash"]
+            if password_hash.startswith("sso:") and password_hash != subject_marker:
+                raise HTTPException(status_code=403, detail="SSO sign-in denied")
             if row["is_active"] in (False, 0, "0", None):
                 raise HTTPException(status_code=403, detail="User is inactive")
             await db.execute(
                 text("UPDATE users SET last_login = CURRENT_TIMESTAMP WHERE id = :id"),
                 {"id": row["id"]},
             )
-            return dict(row)
+            user = dict(row)
+            del user["password_hash"]
+            return user
 
-        await db.execute(
-            text(
-                "INSERT INTO users (username, email, password_hash, role, is_active) "
-                "VALUES (:u, :e, :p, :r, :active_flag)"
-            ).bindparams(bindparam("active_flag", value=True, type_=ActiveFlag("users"))),
-            {"u": username, "e": email, "p": f"sso:{sub}", "r": role},
-        )
-        created = await db.execute(
-            text(
-                "SELECT id, username, email, role, is_active "
-                "FROM users WHERE lower(email) = :email FETCH FIRST 1 ROWS ONLY"
-            ),
-            {"email": email},
-        )
-        return dict(created.mappings().first() or {})
+        try:
+            await db.execute(
+                text(
+                    "INSERT INTO users (username, email, password_hash, role, is_active) "
+                    "VALUES (:u, :e, :p, :r, :active_flag)"
+                ).bindparams(bindparam("active_flag", value=True, type_=ActiveFlag("users"))),
+                {"u": username, "e": email, "p": subject_marker, "r": role},
+            )
+        except IntegrityError:
+            raise HTTPException(status_code=403, detail="SSO sign-in denied") from None
+        created = await db.execute(by_subject, {"username": username})
+        user = dict(created.mappings().one())
+        del user["password_hash"]
+        return user
 
 
 # ── Routes ─────────────────────────────────────────────────────────────
@@ -616,16 +637,12 @@ async def sso_callback(
 
         push_log(
             "INFO",
-            f"SSO login: {user['username']}",
+            "SSO login completed",
             **{
                 "auth.method": "idcs_sso",
-                "auth.username": user["username"],
-                "auth.email": user["email"],
                 "auth.role": user["role"],
-                "auth.idcs_sub": claims.get("sub"),
             },
         )
-        span.set_attribute("auth.username", user["username"])
         span.set_attribute("auth.method", "idcs_sso")
 
         # Drop the PKCE cookie and set the session cookie.
