@@ -98,7 +98,7 @@ JOBS: dict[str, list[list[str]]] = {
     ],
     "terraform-fmt": [
         ["terraform", "-chdir=deploy/terraform", "fmt", "-check", "-recursive"],
-        ["tflint", "--init"],
+        ["tflint", "--chdir=deploy/terraform", "--init"],
         ["tflint", "--chdir=deploy/terraform", "--recursive"],
     ],
     "container-scan": [
@@ -232,7 +232,21 @@ def run_commands(
     """Execute argv commands, retaining each failure; reject missing isolation."""
     if platform.system() != "Darwin" or not shutil.which("sandbox-exec"):
         raise RuntimeError("macOS sandbox-exec required; refusing unisolated execution")
-    output = Path(output)
+    # Unix socket paths have a short length limit on macOS.
+    has_tflint = any(command[0] == "tflint" for command in commands)
+    temp_parent = "/private/tmp" if allow_network or has_tflint else None
+    return _run_sandboxed_commands(
+        commands, Path(output), allow_network=allow_network, temp_parent=temp_parent
+    )
+
+
+def _run_sandboxed_commands(
+    commands: list[list[str]],
+    output: Path,
+    *,
+    allow_network: bool = False,
+    temp_parent: str | None = None,
+) -> list[dict[str, object]]:
     ensure_private_directory(output)
     host_home = Path.home()
     gomodcache = os.environ.get("GOMODCACHE", str(host_home / "go/pkg/mod"))
@@ -243,9 +257,6 @@ def run_commands(
         else "(version 1) (allow default) (deny network*)"
     )
     results: list[dict[str, object]] = []
-    has_tflint = any(command[0] == "tflint" for command in commands)
-    # Unix socket paths have a short length limit on macOS.
-    temp_parent = "/private/tmp" if allow_network or has_tflint else None
     with tempfile.TemporaryDirectory(prefix="local-ci-home-", dir=temp_parent) as home:
         env = {key: os.environ[key] for key in ALLOWED_ENV_KEYS if key in os.environ}
         path_parts = [

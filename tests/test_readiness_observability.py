@@ -132,7 +132,7 @@ def shop_journey(monkeypatch, request):
     def sqlite_row_limit(conn, cursor, statement, parameters, context, executemany):
         # SQLite uses LIMIT for the row cap shared by the deployed SQL dialects.
         return re.sub(
-            r"FETCH FIRST (\d+) ROWS ONLY\s*$", r"LIMIT \1", statement
+            r"FETCH FIRST (\d+|\?) ROWS ONLY\s*$", r"LIMIT \1", statement
         ), parameters
 
     @asynccontextmanager

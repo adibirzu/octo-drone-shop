@@ -342,17 +342,14 @@ async def update_order_payment_state(
         order_status = "paid"
         stored_payment_status = "paid"
         payment_required = 0
-        payment_paid_at_expr = "CURRENT_TIMESTAMP"
     elif normalized_payment_status in {"declined", "failed", "timeout"}:
         order_status = "payment_pending"
         stored_payment_status = "failed"
         payment_required = 1
-        payment_paid_at_expr = "NULL"
     else:
         order_status = "payment_pending"
         stored_payment_status = "pending"
         payment_required = 1
-        payment_paid_at_expr = "NULL"
 
     await db.execute(
         text(
@@ -360,7 +357,8 @@ async def update_order_payment_state(
             "payment_provider_reference = :payment_provider_reference, "
             "payment_gateway_request_id = COALESCE(NULLIF(:payment_gateway_request_id, ''), payment_gateway_request_id), "
             "payment_status = :payment_status, payment_required = :payment_required, "
-            f"payment_paid_at = {payment_paid_at_expr}, status = :status "
+            "payment_paid_at = CASE WHEN :payment_status = 'paid' THEN CURRENT_TIMESTAMP ELSE NULL END, "
+            "status = :status "
             "WHERE id = :order_id"
         ),
         {

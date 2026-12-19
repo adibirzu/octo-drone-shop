@@ -1,7 +1,7 @@
 """Services module — API endpoints for Drone Services and Support Tickets."""
 
 from fastapi import APIRouter
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 
 from server.active_flags import active_flag_text
 from server.database import get_db
@@ -48,14 +48,12 @@ async def get_tickets(customer_id: int):
             ticket_ids = [t["id"] for t in tickets]
             messages_by_ticket = {tid: [] for tid in ticket_ids}
             if ticket_ids:
-                placeholders = ", ".join(f":tid_{i}" for i in range(len(ticket_ids)))
-                params = {f"tid_{i}": tid for i, tid in enumerate(ticket_ids)}
                 msg_result = await db.execute(
                     text(
-                        f"SELECT id, ticket_id, sender_type, content, created_at "  # noqa: S608
-                        f"FROM ticket_messages WHERE ticket_id IN ({placeholders}) ORDER BY created_at ASC"
-                    ),
-                    params,
+                        "SELECT id, ticket_id, sender_type, content, created_at "
+                        "FROM ticket_messages WHERE ticket_id IN :ticket_ids ORDER BY created_at ASC"
+                    ).bindparams(bindparam("ticket_ids", expanding=True)),
+                    {"ticket_ids": ticket_ids},
                 )
                 for msg in msg_result.mappings().all():
                     messages_by_ticket[msg["ticket_id"]].append(dict(msg))

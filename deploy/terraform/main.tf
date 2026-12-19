@@ -21,7 +21,6 @@ module "waf_shop" {
   display_name      = "octo-waf-shop"
   domain            = var.shop_domain
   mode              = var.waf_mode
-  log_group_id      = var.waf_log_group_id
   admin_allow_cidrs = [] # shop has no admin surface
 }
 
@@ -31,7 +30,6 @@ module "waf_crm" {
   display_name      = "octo-waf-crm"
   domain            = var.crm_domain
   mode              = var.waf_mode
-  log_group_id      = var.waf_log_group_id
   admin_allow_cidrs = var.admin_allow_cidrs
 }
 
@@ -41,7 +39,6 @@ module "waf_ops" {
   display_name      = "octo-waf-ops"
   domain            = var.ops_domain
   mode              = var.waf_mode
-  log_group_id      = var.waf_log_group_id
   admin_allow_cidrs = var.admin_allow_cidrs
 }
 
@@ -51,7 +48,6 @@ module "waf_coordinator" {
   display_name      = "octo-waf-coordinator"
   domain            = var.coordinator_domain
   mode              = var.waf_mode
-  log_group_id      = var.waf_log_group_id
   admin_allow_cidrs = var.admin_allow_cidrs
 }
 
@@ -85,7 +81,6 @@ module "la_pipeline_waf_shop" {
   display_name        = "la-pipeline-waf-shop"
   source_log_group_id = var.waf_log_group_id
   source_log_id       = var.waf_log_id_shop
-  la_namespace        = var.la_namespace
   la_log_group_id     = var.la_log_group_id
   la_source_name      = "octo-waf"
 }
@@ -97,7 +92,6 @@ module "la_pipeline_waf_crm" {
   display_name        = "la-pipeline-waf-crm"
   source_log_group_id = var.waf_log_group_id
   source_log_id       = var.waf_log_id_crm
-  la_namespace        = var.la_namespace
   la_log_group_id     = var.la_log_group_id
   la_source_name      = "octo-waf"
 }
@@ -109,7 +103,6 @@ module "la_pipeline_waf_ops" {
   display_name        = "la-pipeline-waf-ops"
   source_log_group_id = var.waf_log_group_id
   source_log_id       = var.waf_log_id_ops
-  la_namespace        = var.la_namespace
   la_log_group_id     = var.la_log_group_id
   la_source_name      = "octo-waf"
 }
@@ -121,7 +114,6 @@ module "la_pipeline_waf_coordinator" {
   display_name        = "la-pipeline-waf-coordinator"
   source_log_group_id = var.waf_log_group_id
   source_log_id       = var.waf_log_id_coordinator
-  la_namespace        = var.la_namespace
   la_log_group_id     = var.la_log_group_id
   la_source_name      = "octo-waf"
 }
@@ -207,7 +199,6 @@ module "la_pipeline_app_logs" {
   display_name        = "la-pipeline-octo-shop-app"
   source_log_group_id = var.app_log_group_id
   source_log_id       = var.app_log_id
-  la_namespace        = var.la_namespace
   la_log_group_id     = var.la_log_group_id
   la_source_name      = "octo-shop-app-json"
 }

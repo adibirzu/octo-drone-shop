@@ -459,9 +459,8 @@ async def _payment_gateway_events(
     limit: int,
 ) -> list[dict[str, Any]]:
     row_limit = max(1, min(int(limit or 50), 200))
-    # row_limit is a bounded int (1-200), not user-controllable text. ruff S608 false positive.
     query = text(
-        f"""
+        """
         SELECT e.id, e.order_id, e.gateway_name, e.gateway_provider, e.gateway_request_id,
                e.payment_method, e.wallet_type, e.card_brand, e.card_last4, e.payment_network,
                e.step_name, e.step_phase, e.step_status, e.step_index, e.latency_ms,
@@ -476,13 +475,14 @@ async def _payment_gateway_events(
           AND (:trace_id IS NULL OR e.trace_id = :trace_id)
           AND (:gateway_request_id IS NULL OR e.gateway_request_id = :gateway_request_id)
         ORDER BY e.created_at DESC, e.gateway_request_id, e.step_index ASC
-        FETCH FIRST {row_limit} ROWS ONLY
+        FETCH FIRST :row_limit ROWS ONLY
         """
     )
     async with AsyncSessionLocal() as session:
         result = await session.execute(
             query,
             {
+                "row_limit": row_limit,
                 "order_id": int(order_id or 0),
                 "trace_id": trace_id or None,
                 "gateway_request_id": gateway_request_id or None,
