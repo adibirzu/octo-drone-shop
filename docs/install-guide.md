@@ -387,9 +387,10 @@ IDCS_REDIRECT_URI=http://localhost:8080/api/auth/sso/callback
 ```
 
 SSO cookies are Secure by default, including behind a TLS-terminating proxy.
-For plain HTTP SSO on a loopback address, set both `ENVIRONMENT=development`
-and `SESSION_COOKIE_SECURE=false` in the local environment. Keep
-`SESSION_COOKIE_SECURE=true` for deployments.
+For plain HTTP SSO over a direct loopback connection, set both
+`ENVIRONMENT=development` and `SESSION_COOKIE_SECURE=false` in the local
+environment. Requests with forwarding headers still use Secure cookies.
+Keep `SESSION_COOKIE_SECURE=true` for deployments.
 
 Kubernetes:
 

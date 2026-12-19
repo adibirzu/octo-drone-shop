@@ -444,7 +444,7 @@ def sso_cookie_client(app_factory, monkeypatch):
     ))
     monkeypatch.setattr(sso, "push_log", Mock())
 
-    def create_client(base_url, public_url, environment, cookie_setting, forwarded_proto):
+    def create_client(base_url, public_url, environment, cookie_setting, forwarded_proto, *, peer_host="127.0.0.1"):
         with monkeypatch.context() as env:
             env.setenv("ENVIRONMENT", environment)
             env.setenv("SHOP_PUBLIC_URL", public_url)
@@ -461,7 +461,7 @@ def sso_cookie_client(app_factory, monkeypatch):
         importlib.reload(config)
         monkeypatch.setattr(sso, "cfg", settings)
         headers = {"x-forwarded-proto": forwarded_proto} if forwarded_proto else {}
-        return TestClient(app_factory(sso.router), base_url=base_url, headers=headers)
+        return TestClient(app_factory(sso.router), base_url=base_url, headers=headers, client=(peer_host, 50000))
 
     return create_client
 
@@ -527,7 +527,6 @@ def test_sso_production_cookies_are_secure_behind_tls_termination(
         pytest.param("https://localhost", "http://localhost", "false", "", True, id="https-request"),
         pytest.param("http://localhost", "https://shop.example.test", "false", "", True, id="https-public-url"),
         pytest.param("http://localhost", "http://localhost", "false", "https", True, id="https-forwarding"),
-        pytest.param("http://shop.example.test", "http://shop.example.test", "false", "", True, id="non-loopback"),
     ],
 )
 def test_sso_pkce_cookie_dev_opt_out_is_limited_to_local_http(
@@ -535,6 +534,34 @@ def test_sso_pkce_cookie_dev_opt_out_is_limited_to_local_http(
 ):
     with sso_cookie_client(base_url, public_url, "development", cookie_setting, forwarded_proto) as client:
         response = client.get("/api/auth/sso/login", follow_redirects=False)
+
+    assert response.status_code == 302
+    cookie = _response_cookies(response)[sso._PKCE_COOKIE]
+    assert bool(cookie["secure"]) is secure
+    assert cookie["httponly"]
+    assert cookie["samesite"].lower() == "lax"
+
+
+@pytest.mark.parametrize(
+    "peer_host,headers,secure",
+    [
+        pytest.param("203.0.113.10", {}, True, id="remote-peer-with-localhost-host"),
+        pytest.param("203.0.113.10", {"X-Forwarded-For": "203.0.113.10"}, True, id="remote-peer-with-forwarding"),
+        pytest.param("127.0.0.1", {"X-Forwarded-For": "127.0.0.1"}, True, id="forwarded-for"),
+        pytest.param("127.0.0.1", {"X-Forwarded-Host": ""}, True, id="forwarded-host-present"),
+        pytest.param("127.0.0.1", {"X-Forwarded-Proto": "http"}, True, id="forwarded-proto"),
+        pytest.param("127.0.0.1", {"Forwarded": "for=127.0.0.1;proto=http"}, True, id="forwarded"),
+        pytest.param("testclient", {}, True, id="non-ip-peer"),
+        pytest.param("127.0.0.2", {}, False, id="direct-ipv4-loopback"),
+        pytest.param("::1", {}, False, id="direct-ipv6-loopback"),
+        pytest.param("127.0.0.1", {"Host": "shop.example.test"}, False, id="loopback-ignores-host"),
+    ],
+)
+def test_sso_pkce_cookie_dev_opt_out_checks_peer_and_forwarding(sso_cookie_client, peer_host, headers, secure):
+    with sso_cookie_client(
+        "http://localhost", "http://localhost", "development", "false", "", peer_host=peer_host,
+    ) as client:
+        response = client.get("/api/auth/sso/login", headers=headers, follow_redirects=False)
 
     assert response.status_code == 302
     cookie = _response_cookies(response)[sso._PKCE_COOKIE]

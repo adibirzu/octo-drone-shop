@@ -45,6 +45,7 @@ import os
 import re
 import secrets
 import time
+from ipaddress import IPv4Network, ip_address
 from typing import Any
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
@@ -73,9 +74,22 @@ _JWKS_TTL_SECONDS = 3600
 _ISSUER_CACHE: dict[str, tuple[float, frozenset[str]]] = {}
 _ISSUER_TTL_SECONDS = 3600
 _OCI_IDCS_ISSUER = "https://identity.oraclecloud.com/"
+_LOOPBACK_IPV4 = IPv4Network("127.0.0.0/8")
+_LOOPBACK_IPV6 = ip_address("::1")
+_FORWARDING_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded")
 
 
 # ── PKCE helpers ───────────────────────────────────────────────────────
+
+
+def _is_direct_loopback(request: Request) -> bool:
+    if request.client is None or any(header in request.headers for header in _FORWARDING_HEADERS):
+        return False
+    try:
+        peer = ip_address(request.client.host)
+    except ValueError:
+        return False
+    return peer in _LOOPBACK_IPV4 or peer == _LOOPBACK_IPV6
 
 
 def _sso_cookie_options(request: Request) -> dict[str, Any]:
@@ -83,8 +97,7 @@ def _sso_cookie_options(request: Request) -> dict[str, Any]:
         not cfg.session_cookie_secure
         and cfg.environment.strip().lower() == "development"
         and request.url.scheme == "http"
-        and request.url.hostname in {"localhost", "127.0.0.1", "::1"}
-        and request.headers.get("x-forwarded-proto", "").strip().lower() in {"", "http"}
+        and _is_direct_loopback(request)
         and not cfg.shop_public_url.lower().startswith("https://")
     )
     return {"secure": not allow_local_http, "httponly": True, "samesite": "lax"}
