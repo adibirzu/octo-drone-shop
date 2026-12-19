@@ -4,7 +4,9 @@ This document describes the high-level architecture of the OCTO Drone Shop appli
 
 ## High-Level System Architecture
 
-The OCTO Drone Shop is a cloud-native e-commerce portal built using FastAPI with 98 routes, a Go workflow gateway, IDCS OIDC SSO, and a full OCI observability stack. It operates alongside the `enterprise-crm-portal` and shares an Oracle ATP database. All URLs derive from a single `DNS_DOMAIN` variable for tenancy portability.
+Code-backed as of 2026-12-19. The diagram shows supported integrations. Live deployment status requires separate verification. See `server/main.py`, `server/config.py`, and `server/database.py` for runtime behavior.
+
+The OCTO Drone Shop is a FastAPI e-commerce application with a Go workflow gateway and optional integrations. `server/main.py` registers the application routers and static assets. Configuration selects PostgreSQL through `DATABASE_URL` or Oracle ATP. Deployments can share a database with CRM and configure each integration URL independently.
 
 ```mermaid
 flowchart TD
@@ -19,7 +21,7 @@ flowchart TD
 
     %% Applications
     subgraph K8S_Cluster ["OCI OKE Cluster"]
-        DroneShop["<b>OCTO Drone Shop</b><br>FastAPI · 98 routes · 13 modules"]
+        DroneShop["<b>OCTO Drone Shop</b><br>FastAPI · application routers"]
         WorkflowGW["<b>Workflow Gateway</b><br>Go · Select AI · Query Lab"]
         CRM["<b>Enterprise CRM Portal</b><br>FastAPI · Simulation Proxy"]
         OpsPortal["<b>Ops Portal</b><br>Tenancy Config · k6 · Health Matrix"]
@@ -36,7 +38,7 @@ flowchart TD
 
     %% Data Layer
     subgraph DataLayer ["Oracle Cloud Infrastructure"]
-        DB[(Oracle ATP<br>shared instance)]
+        DB[(PostgreSQL or Oracle ATP)]
         DBMgmt["DB Management<br>Performance Hub"]
         OPSI["Operations Insights<br>SQL Warehouse"]
         GenAI["OCI GenAI"]
@@ -83,6 +85,12 @@ flowchart TD
     DB -.->|MonitoredResource: octo-atp| StackMonitoring[OCI Stack Monitoring]
     DroneShop -.-> StackMonitoring
 ```
+
+## SSO account resolution
+
+The callback verifies the provider identity before looking up the local account by its subject-derived username. A subject match takes precedence when the provider email changes. Email fallback can reuse an eligible local account. An ambiguous email match or one bound to a different subject returns a generic HTTP 403 before a session is issued. Inactive accounts are denied.
+
+The IDCS success log records the authentication method and role. It omits the raw email, provider subject, and local username. The callback span also omits the local username.
 
 ## Deployment Bill of Materials
 
