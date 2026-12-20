@@ -28,6 +28,22 @@ async def consumer(fake_redis):
     yield c
 
 
+def test_consumer_disables_socket_timeout_for_blocking_reads(mocker) -> None:
+    from_url = mocker.patch("octo_async_worker.streams.redis_async.from_url")
+    redis_url = "redis://localhost:6379/0"
+
+    StreamConsumer(
+        redis_url=redis_url,
+        consumer_group="test-group",
+        consumer_name="test-consumer",
+        streams=["test.stream"],
+    )
+
+    from_url.assert_called_once_with(
+        redis_url, decode_responses=False, socket_timeout=None
+    )
+
+
 async def test_publish_then_poll(publisher, consumer) -> None:
     await consumer.ensure_groups()
     await publisher.publish(

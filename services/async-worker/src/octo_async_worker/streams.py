@@ -132,7 +132,9 @@ class StreamConsumer:
         dlq_suffix: str = ".dlq",
         max_delivery_attempts: int = 5,
     ):
-        self._redis = redis_async.from_url(redis_url, decode_responses=False)
+        self._redis = redis_async.from_url(
+            redis_url, decode_responses=False, socket_timeout=None
+        )
         self._group = consumer_group
         self._consumer = consumer_name
         self._streams = streams
