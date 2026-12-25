@@ -62,7 +62,7 @@ Full matrix in [site/getting-started/deployment-options.md](site/getting-started
 The complete, minimal list of tenancy resources, secrets, CLIs, and
 images needed to redeploy from a blank slate lives in
 **[deploy/BOM.md](deploy/BOM.md)**. `pre-flight-check.sh`,
-`bootstrap.sh`, and the Resource Manager schema all validate
+`init-tenancy.sh`, and the Resource Manager schema all validate
 against it — if they disagree, the BOM wins and the mismatch is a
 bug to raise.
 
@@ -70,7 +70,8 @@ bug to raise.
 
 | Step | Script | Purpose |
 |---|---|---|
-| 1 | `deploy/bootstrap.sh` | Canonical unified bootstrap: OCI profile validation, kube context, ATP, secrets, Shop + CRM rollout, ingress, DNS, smoke |
+| 1a | [deploy/init-tenancy.sh](deploy/init-tenancy.sh) | Prepare the tenancy, registry, namespace and initial secrets |
+| 1b | [deploy/deploy.sh](deploy/deploy.sh) | Roll out the application after the database and other inputs are configured |
 | 2 | `deploy/oci/ensure_apm.sh --apply` | Optional APM Domain + RUM Web Application provisioning when you need full observability |
 | 3 | `python3 tools/create_la_source.py --apply` | Optional Log Analytics source + parser registration |
 | 4 | `deploy/oci/ensure_stack_monitoring.sh` | Optional ATP registration in Stack Monitoring |
@@ -82,7 +83,7 @@ Full walkthrough: [site/getting-started/new-tenancy.md](site/getting-started/new
 
 Two supported modes:
 
-1. **Plain Kubernetes Secrets** — created by `deploy/bootstrap.sh`. Simplest; fine for demos.
+1. **Plain Kubernetes Secrets** — initialized by `deploy/init-tenancy.sh`. Simplest; fine for demos.
 2. **OCI Vault via Secrets Store CSI Driver** — template at
    [deploy/k8s/secret-provider-class.yaml](deploy/k8s/secret-provider-class.yaml).
    Mounts Vault secrets as files; the app already supports `*_FILE` variants
@@ -109,7 +110,8 @@ Two supported modes:
 | [deploy/oci/ensure_apm.sh](deploy/oci/ensure_apm.sh) | APM Domain + RUM Web Application provisioning (plan/apply/print) |
 | [deploy/oci/ensure_stack_monitoring.sh](deploy/oci/ensure_stack_monitoring.sh) | Register ATP as Stack Monitoring MonitoredResource |
 | [deploy/pre-flight-check.sh](deploy/pre-flight-check.sh) | Env + placeholder + tooling pre-flight |
-| [deploy/bootstrap.sh](deploy/bootstrap.sh) | Canonical new-tenancy bootstrap |
+| [deploy/init-tenancy.sh](deploy/init-tenancy.sh) | New-tenancy prerequisites and initial secrets |
+| [deploy/deploy.sh](deploy/deploy.sh) | Application rollout |
 | [tools/create_la_source.py](tools/create_la_source.py) | Log Analytics source + JSON parser registrar |
 | [site/getting-started/new-tenancy.md](site/getting-started/new-tenancy.md) | End-to-end new-tenancy playbook |
 
